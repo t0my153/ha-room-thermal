@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "room_thermal"
 NAME = "Raum-Thermik"
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 CONF_KIND = "kind"
 CONF_KIND_HOUSE = "house"
@@ -26,8 +26,10 @@ CONF_INFLUX_PASSWORD = "influx_password"
 
 CONF_OUTDOOR_SENSOR = "outdoor_sensor"
 CONF_SAFETY_MARGIN = "safety_margin_min"
+CONF_MAX_LEAD_MIN = "max_lead_min"
 
 DEFAULT_SAFETY_MARGIN = 10.0
+DEFAULT_MAX_LEAD_MIN = 720
 DEFAULT_TEMP_OFFSET = 0.0
 DEFAULT_SENSOR_MAX_AGE_MIN = 15
 DEFAULT_BACKFILL_DAYS = 30

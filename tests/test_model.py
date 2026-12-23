@@ -179,6 +179,67 @@ def test_unknown():
     print("unknown ok")
 
 
+def test_passive_warming_not_learned():
+    """Warming with heating=False must not create heat samples or a warm-up."""
+    m = RoomModel(safety_margin_min=10.0)
+    t0 = 1_800_000_000.0
+    target = 20.0
+    rate = 3.0  # K/h passive warming
+    for step in range(0, 25):  # 2 h
+        t = step * 300.0
+        temp = 17.0 + rate * t / 3600.0
+        a = m.update(t0 + t, temp, target, 17.0, False, 0.0, 15.0)
+        assert a["phase"] != "heat"
+    assert m.stats.heat_n == 0, m.stats.heat_n
+    assert m.stats.heat_rate is None, m.stats.heat_rate
+    assert all(b.heat_n == 0 for b in m.bins.values())
+    assert m.warmup_active is None
+    assert m.last_warmup_min is None
+    print("passive warming ok:", m.stats.heat_n, m.warmup_active)
+
+
+def test_active_heating_learned_and_warmup():
+    m = RoomModel(safety_margin_min=10.0)
+    t0 = 1_800_000_000.0
+    target = 20.0
+    rate = 2.0
+    for step in range(0, 31):  # 0..150 min
+        t = step * 300.0
+        temp = min(target, 17.0 + rate * t / 3600.0)
+        a = m.update(t0 + t, temp, target, 17.0, True, 80.0, 2.0)
+    assert m.stats.heat_n > 0
+    assert m.stats.heat_rate is not None and abs(m.stats.heat_rate - rate) < 0.05
+    assert m.warmup_active is None
+    assert m.last_warmup_min is not None
+    assert 80.0 <= m.last_warmup_min <= 120.0, m.last_warmup_min
+    print("active heating ok:", m.stats.heat_n, m.stats.heat_rate, m.last_warmup_min)
+
+
+def test_max_lead_cap():
+    m = RoomModel(safety_margin_min=10.0, max_lead_min=120.0)
+    t0 = 1_800_000_000.0
+    target = 20.0
+    rate = 1.0  # slow heat-up so uncapped lead would be far above 120 min
+    last = None
+    for step in range(0, 13):  # 0..60 min, start at 10 C
+        t = step * 300.0
+        temp = 10.0 + rate * t / 3600.0
+        last = m.update(t0 + t, temp, target, 15.0, True, 100.0, 2.0)
+    assert m.stats.heat_rate is not None and abs(m.stats.heat_rate - rate) < 0.05
+    assert last is not None
+    assert last["remaining_to_target_min"] == 120.0, last
+    assert last["lead_time_min"] == 130.0, last
+
+    m_default = RoomModel(safety_margin_min=10.0)
+    assert m_default.max_lead_min == 720.0
+    legacy = m_default.to_dict()
+    del legacy["max_lead_min"]
+    assert RoomModel.from_dict(legacy).max_lead_min == 720.0
+    restored = RoomModel.from_dict(m.to_dict())
+    assert restored.max_lead_min == 120.0
+    print("max lead cap ok:", last["remaining_to_target_min"], last["lead_time_min"])
+
+
 if __name__ == "__main__":
     test_heating()
     test_cooling()
@@ -187,4 +248,7 @@ if __name__ == "__main__":
     test_bias()
     test_replay_after_live_timestamp()
     test_unknown()
+    test_passive_warming_not_learned()
+    test_active_heating_learned_and_warmup()
+    test_max_lead_cap()
     print("ALL TESTS PASSED")

@@ -30,6 +30,7 @@
           "eco_entity": "Eco target helper (optional)",
           "valve_entity": "Valve position sensors (optional, multiple allowed)",
           "temp_offset": "Temperature offset (K)",
+          "max_lead_min": "Maximum lead time (minutes)",
           "sensor_bias_mode": "Average-bias correction only (slow sensors, e.g. smoke detectors)",
           "sensor_max_age_min": "Max. age of room sensor for direct use (minutes)",
           "backfill_days": "Import history on first setup (days; 0 = off)"
@@ -41,7 +42,8 @@
     },
     "error": {
       "name_required": "Please enter a room name.",
-      "backfill_days_range": "Please enter 0 to 180 days."
+      "backfill_days_range": "Please enter 0 to 180 days.",
+      "max_lead_min_range": "Please enter 30 to 1440 minutes."
     }
   },
   "options": {
@@ -61,6 +63,7 @@
           "eco_entity": "Eco target helper (optional)",
           "valve_entity": "Valve position sensors (optional, multiple allowed)",
           "temp_offset": "Temperature offset (K)",
+          "max_lead_min": "Maximum lead time (minutes)",
           "sensor_bias_mode": "Average-bias correction only (slow sensors, e.g. smoke detectors)",
           "sensor_max_age_min": "Max. age of room sensor for direct use (minutes)",
           "backfill_days": "Import history on first setup (days; 0 = off)"

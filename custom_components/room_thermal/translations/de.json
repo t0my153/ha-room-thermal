@@ -32,6 +32,7 @@
           "eco_entity": "Absenkziel-Helfer (optional)",
           "valve_entity": "Ventilpositions-Sensoren (optional, mehrere moeglich)",
           "temp_offset": "Temperatur-Offset (K)",
+          "max_lead_min": "Maximale Vorlaufzeit (Minuten)",
           "sensor_bias_mode": "Nur Mittelwert-Korrektur (langsame Sensoren, z. B. langsam meldende Raumfuehler)",
           "sensor_max_age_min": "Max. Alter Raumfuehler fuer Direktnutzung (Minuten)",
           "backfill_days": "Historische Daten beim ersten Einrichten einlesen (Tage; 0 = aus)"
@@ -43,7 +44,8 @@
     },
     "error": {
       "name_required": "Bitte einen Raumnamen angeben.",
-      "backfill_days_range": "Bitte 0 bis 180 Tage angeben."
+      "backfill_days_range": "Bitte 0 bis 180 Tage angeben.",
+      "max_lead_min_range": "Bitte 30 bis 1440 Minuten angeben."
     }
   },
   "options": {
@@ -63,6 +65,7 @@
           "eco_entity": "Absenkziel-Helfer (optional)",
           "valve_entity": "Ventilpositions-Sensoren (optional, mehrere moeglich)",
           "temp_offset": "Temperatur-Offset (K)",
+          "max_lead_min": "Maximale Vorlaufzeit (Minuten)",
           "sensor_bias_mode": "Nur Mittelwert-Korrektur (langsame Sensoren, z. B. langsam meldende Raumfuehler)",
           "sensor_max_age_min": "Max. Alter Raumfuehler fuer Direktnutzung (Minuten)",
           "backfill_days": "Historische Daten beim ersten Einrichten einlesen (Tage; 0 = aus)"

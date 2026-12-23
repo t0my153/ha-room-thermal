@@ -22,6 +22,7 @@ from .const import (
     CONF_KIND_HOUSE,
     CONF_OUTDOOR_SENSOR,
     CONF_SAFETY_MARGIN,
+    CONF_MAX_LEAD_MIN,
     CONF_TARGET_ENTITY,
     CONF_TEMP_OFFSET,
     CONF_TEMP_SENSOR,
@@ -35,6 +36,7 @@ from .const import (
     CONF_INFLUX_PASSWORD,
     DEFAULT_BACKFILL_DAYS,
     DEFAULT_SAFETY_MARGIN,
+    DEFAULT_MAX_LEAD_MIN,
     DEFAULT_SENSOR_MAX_AGE_MIN,
     DEFAULT_TEMP_OFFSET,
     DOMAIN,
@@ -107,7 +109,14 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.safety_margin_min = float(
             DEFAULT_SAFETY_MARGIN if raw_margin is None else raw_margin
         )
-        self.model = RoomModel(safety_margin_min=self.safety_margin_min)
+        raw_max_lead = config.get(CONF_MAX_LEAD_MIN, DEFAULT_MAX_LEAD_MIN)
+        self.max_lead_min = float(
+            DEFAULT_MAX_LEAD_MIN if raw_max_lead is None else raw_max_lead
+        )
+        self.model = RoomModel(
+            safety_margin_min=self.safety_margin_min,
+            max_lead_min=self.max_lead_min,
+        )
         self._backfill_lock = asyncio.Lock()
         self._store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         super().__init__(
@@ -122,10 +131,17 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             stored = await self._store.async_load()
             if stored:
-                self.model = RoomModel.from_dict(stored, safety_margin_min=self.safety_margin_min)
+                self.model = RoomModel.from_dict(
+                    stored,
+                    safety_margin_min=self.safety_margin_min,
+                    max_lead_min=self.max_lead_min,
+                )
         except Exception:  # noqa: BLE001 - never block setup because of old data
             _LOGGER.exception("Gespeicherte Lernwerte fuer %s konnten nicht geladen werden", self.room_name)
-            self.model = RoomModel(safety_margin_min=self.safety_margin_min)
+            self.model = RoomModel(
+                safety_margin_min=self.safety_margin_min,
+                max_lead_min=self.max_lead_min,
+            )
 
     async def async_backfill_history(self, days: float | None = None, reset: bool = False) -> int:
         """Replay historical InfluxDB data, skipping incomplete reference segments."""

@@ -129,10 +129,12 @@ class RoomModel:
         safety_margin_min: float = 10.0,
         window_min: float = 60.0,
         min_samples: int = 4,
+        max_lead_min: float = 720.0,
     ) -> None:
         self.safety_margin_min = float(safety_margin_min)
         self.window_min = float(window_min)
         self.min_samples = int(min_samples)
+        self.max_lead_min = float(max_lead_min)
         self.stats = Stats()
         self.bins: dict[str, Stats] = {b: Stats() for b in BINS}
         self.samples: list[list[float]] = []  # [timestamp, temperature]
@@ -159,6 +161,7 @@ class RoomModel:
             "safety_margin_min": self.safety_margin_min,
             "window_min": self.window_min,
             "min_samples": self.min_samples,
+            "max_lead_min": self.max_lead_min,
             "stats": self.stats.to_dict(),
             "bins": {k: v.to_dict() for k, v in self.bins.items()},
             "samples": self.samples[-60:],
@@ -180,7 +183,12 @@ class RoomModel:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None, safety_margin_min: float | None = None) -> "RoomModel":
+    def from_dict(
+        cls,
+        data: dict[str, Any] | None,
+        safety_margin_min: float | None = None,
+        max_lead_min: float | None = None,
+    ) -> "RoomModel":
         data = data or {}
         model = cls(
             safety_margin_min=(
@@ -194,6 +202,15 @@ class RoomModel:
             ),
             window_min=float(data.get("window_min") or 60.0),
             min_samples=int(data.get("min_samples") or 4),
+            max_lead_min=(
+                max_lead_min
+                if max_lead_min is not None
+                else (
+                    720.0
+                    if data.get("max_lead_min") is None
+                    else float(data.get("max_lead_min"))
+                )
+            ),
         )
         model.stats = Stats.from_dict(data.get("stats"))
         raw_bins = data.get("bins") or {}
@@ -224,7 +241,12 @@ class RoomModel:
     def reset_learning(self) -> None:
         """Forget all learned parameters but keep the configured margin."""
         safety = self.safety_margin_min
-        self.__init__(safety_margin_min=safety, window_min=self.window_min, min_samples=self.min_samples)
+        self.__init__(
+            safety_margin_min=safety,
+            window_min=self.window_min,
+            min_samples=self.min_samples,
+            max_lead_min=self.max_lead_min,
+        )
 
     # ------------------------------------------------------------------ reference bias
     def update_bias(self, ref_ts: float, ref_value: float, base_temp: float) -> bool:
@@ -313,7 +335,7 @@ class RoomModel:
 
         # Online learning -------------------------------------------------
         if (
-            phase == "heating"
+            heating
             and slope_kph is not None
             and slope_kph > 0.15
             and (r2 or 0.0) >= 0.45
@@ -342,7 +364,7 @@ class RoomModel:
             self.last_cool_update = now
 
         # Warm-up event: start below target, stop when target reached -----
-        if phase == "heating" and temp is not None and target is not None and target - temp >= 0.5:
+        if heating and temp is not None and target is not None and target - temp >= 0.5:
             if self.warmup_active is None:
                 self.warmup_active = {"start": now, "temp0": temp, "target": target}
             else:
@@ -360,7 +382,7 @@ class RoomModel:
                     )
                 self.warmup_active = None
                 self._warmup_off_since = None
-            elif phase != "heating":
+            elif not heating:
                 if self._warmup_off_since is None:
                     self._warmup_off_since = now
                 elif now - self._warmup_off_since > 1800:
@@ -406,7 +428,7 @@ class RoomModel:
                 remaining_min = 0.0
                 lead_min = 0.0
             elif heat_rate is not None and heat_rate > 0.1:
-                remaining_min = round(min(360.0, diff / heat_rate * 60.0), 1)
+                remaining_min = round(min(self.max_lead_min, diff / heat_rate * 60.0), 1)
                 lead_min = round(remaining_min + self.safety_margin_min, 1)
 
         cool_time_min: float | None = None

@@ -19,6 +19,7 @@ from .const import (
     CONF_OUTDOOR_SENSOR,
     CONF_ROOM_NAME,
     CONF_SAFETY_MARGIN,
+    CONF_MAX_LEAD_MIN,
     CONF_TARGET_ENTITY,
     CONF_TEMP_OFFSET,
     CONF_TEMP_SENSOR,
@@ -31,6 +32,7 @@ from .const import (
     CONF_INFLUX_USER,
     CONF_INFLUX_PASSWORD,
     DEFAULT_SAFETY_MARGIN,
+    DEFAULT_MAX_LEAD_MIN,
     DEFAULT_SENSOR_MAX_AGE_MIN,
     DEFAULT_BACKFILL_DAYS,
     DEFAULT_TEMP_OFFSET,
@@ -61,6 +63,17 @@ def _parse_backfill_days(value: Any) -> int | None:
     if days < 0 or days > 180:
         return None
     return days
+
+
+def _parse_max_lead_min(value: Any) -> int | None:
+    """Validate max_lead_min in the supported 30..1440 range."""
+    try:
+        minutes = int(value)
+    except (TypeError, ValueError):
+        return None
+    if minutes < 30 or minutes > 1440:
+        return None
+    return minutes
 
 
 def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -154,6 +167,15 @@ def _room_schema(defaults: dict[str, Any], include_name: bool = True) -> vol.Sch
     ] = selector.NumberSelector(
         selector.NumberSelectorConfig(min=-10, max=10, step=0.1, mode="box", unit_of_measurement="K")
     )
+    max_lead_default = max(
+        30,
+        min(1440, _default_int(defaults.get(CONF_MAX_LEAD_MIN), DEFAULT_MAX_LEAD_MIN)),
+    )
+    fields[
+        vol.Optional(CONF_MAX_LEAD_MIN, default=max_lead_default)
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=30, max=1440, step=1, mode="box", unit_of_measurement="min")
+    )
     return vol.Schema(fields)
 
 
@@ -211,6 +233,11 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors[CONF_ROOM_NAME] = "name_required"
             if backfill_days is None:
                 errors[CONF_BACKFILL_DAYS] = "backfill_days_range"
+            max_lead_min = _parse_max_lead_min(
+                user_input.get(CONF_MAX_LEAD_MIN, DEFAULT_MAX_LEAD_MIN)
+            )
+            if max_lead_min is None:
+                errors[CONF_MAX_LEAD_MIN] = "max_lead_min_range"
             if not errors:
                 await self.async_set_unique_id(f"room_{slugify(name)}")
                 self._abort_if_unique_id_configured()
@@ -228,6 +255,7 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_SENSOR_MAX_AGE: int(user_input.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN)),
                         CONF_BACKFILL_DAYS: backfill_days,
                         CONF_TEMP_OFFSET: float(user_input.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET)),
+                        CONF_MAX_LEAD_MIN: max_lead_min,
                     },
                 )
         return self.async_show_form(
@@ -266,7 +294,12 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
             )
             if backfill_days is None:
                 errors[CONF_BACKFILL_DAYS] = "backfill_days_range"
-            else:
+            max_lead_min = _parse_max_lead_min(
+                user_input.get(CONF_MAX_LEAD_MIN, DEFAULT_MAX_LEAD_MIN)
+            )
+            if max_lead_min is None:
+                errors[CONF_MAX_LEAD_MIN] = "max_lead_min_range"
+            if not errors:
                 return self.async_create_entry(
                     data={
                         CONF_CLIMATE_ENTITY: _clean_entity_list(user_input.get(CONF_CLIMATE_ENTITY)),
@@ -278,6 +311,7 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
                         CONF_SENSOR_MAX_AGE: int(user_input.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN)),
                         CONF_BACKFILL_DAYS: backfill_days,
                         CONF_TEMP_OFFSET: float(user_input.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET)),
+                        CONF_MAX_LEAD_MIN: max_lead_min,
                     }
                 )
         schema = _house_schema(cfg) if is_house else _room_schema(cfg, include_name=False)
