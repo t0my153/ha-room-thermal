@@ -14,7 +14,11 @@
         "description": "Gemeinsame Einstellungen fuer alle Raeume.",
         "data": {
           "outdoor_sensor": "Aussentemperatur-Sensor",
-          "safety_margin_min": "Sicherheitszuschlag Vorlaufzeit (Minuten)"
+          "safety_margin_min": "Sicherheitszuschlag Vorlaufzeit (Minuten)",
+          "influx_url": "InfluxDB-URL",
+          "influx_db": "InfluxDB-Datenbank",
+          "influx_user": "InfluxDB-Benutzer (optional)",
+          "influx_password": "InfluxDB-Passwort (optional)"
         }
       },
       "room": {
@@ -38,7 +42,8 @@
       "already_configured": "Dieser Eintrag existiert bereits."
     },
     "error": {
-      "name_required": "Bitte einen Raumnamen angeben."
+      "name_required": "Bitte einen Raumnamen angeben.",
+      "backfill_days_range": "Bitte 0 bis 180 Tage angeben."
     }
   },
   "options": {
@@ -48,6 +53,10 @@
         "data": {
           "outdoor_sensor": "Aussentemperatur-Sensor",
           "safety_margin_min": "Sicherheitszuschlag Vorlaufzeit (Minuten)",
+          "influx_url": "InfluxDB-URL",
+          "influx_db": "InfluxDB-Datenbank",
+          "influx_user": "InfluxDB-Benutzer (optional)",
+          "influx_password": "InfluxDB-Passwort (optional)",
           "climate_entity": "Klima-Entitaeten (TRVs, mehrere moeglich)",
           "temp_sensor": "Raumtemperatur-Sensor (optional)",
           "target_entity": "Zieltemperatur-Helfer (optional)",

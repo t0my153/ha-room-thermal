@@ -42,6 +42,27 @@ def _entity_selector(domains: list[str], multiple: bool = False) -> selector.Ent
     return selector.EntitySelector(selector.EntitySelectorConfig(domain=domains, multiple=multiple))
 
 
+def _default_number(value: Any, default: float) -> float:
+    """Keep explicit 0 values; only fall back when no value is stored."""
+    return float(default) if value is None else float(value)
+
+
+def _default_int(value: Any, default: int) -> int:
+    """Keep explicit 0 values; only fall back when no value is stored."""
+    return int(default) if value is None else int(value)
+
+
+def _parse_backfill_days(value: Any) -> int | None:
+    """Validate backfill_days in the supported 0..180 range."""
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        return None
+    if days < 0 or days > 180:
+        return None
+    return days
+
+
 def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
     outdoor = defaults.get(CONF_OUTDOOR_SENSOR)
     fields: dict[Any, Any] = {}
@@ -52,7 +73,7 @@ def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
     fields[
         vol.Optional(
             CONF_SAFETY_MARGIN,
-            default=float(defaults.get(CONF_SAFETY_MARGIN, DEFAULT_SAFETY_MARGIN) or DEFAULT_SAFETY_MARGIN),
+            default=_default_number(defaults.get(CONF_SAFETY_MARGIN), DEFAULT_SAFETY_MARGIN),
         )
     ] = selector.NumberSelector(
         selector.NumberSelectorConfig(min=0, max=120, step=1, mode="box", unit_of_measurement="min")
@@ -111,23 +132,24 @@ def _room_schema(defaults: dict[str, Any], include_name: bool = True) -> vol.Sch
     fields[
         vol.Optional(
             CONF_SENSOR_MAX_AGE,
-            default=int(defaults.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN) or DEFAULT_SENSOR_MAX_AGE_MIN),
+            default=_default_int(defaults.get(CONF_SENSOR_MAX_AGE), DEFAULT_SENSOR_MAX_AGE_MIN),
         )
     ] = selector.NumberSelector(
         selector.NumberSelectorConfig(min=1, max=1440, step=1, mode="box", unit_of_measurement="min")
     )
+    backfill_default = max(
+        0,
+        min(180, _default_int(defaults.get(CONF_BACKFILL_DAYS), DEFAULT_BACKFILL_DAYS)),
+    )
     fields[
-        vol.Optional(
-            CONF_BACKFILL_DAYS,
-            default=int(defaults.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS) or DEFAULT_BACKFILL_DAYS),
-        )
+        vol.Optional(CONF_BACKFILL_DAYS, default=backfill_default)
     ] = selector.NumberSelector(
-        selector.NumberSelectorConfig(min=0, max=365, step=1, mode="box", unit_of_measurement="d")
+        selector.NumberSelectorConfig(min=0, max=180, step=1, mode="box", unit_of_measurement="d")
     )
     fields[
         vol.Optional(
             CONF_TEMP_OFFSET,
-            default=float(defaults.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET) or DEFAULT_TEMP_OFFSET),
+            default=_default_number(defaults.get(CONF_TEMP_OFFSET), DEFAULT_TEMP_OFFSET),
         )
     ] = selector.NumberSelector(
         selector.NumberSelectorConfig(min=-10, max=10, step=0.1, mode="box", unit_of_measurement="K")
@@ -182,9 +204,14 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             name = str(user_input.get(CONF_ROOM_NAME, "")).strip()
+            backfill_days = _parse_backfill_days(
+                user_input.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)
+            )
             if not name:
                 errors[CONF_ROOM_NAME] = "name_required"
-            else:
+            if backfill_days is None:
+                errors[CONF_BACKFILL_DAYS] = "backfill_days_range"
+            if not errors:
                 await self.async_set_unique_id(f"room_{slugify(name)}")
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
@@ -199,7 +226,7 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_VALVE_ENTITY: _clean_entity_list(user_input.get(CONF_VALVE_ENTITY)),
                         CONF_SENSOR_BIAS: bool(user_input.get(CONF_SENSOR_BIAS, False)),
                         CONF_SENSOR_MAX_AGE: int(user_input.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN)),
-                        CONF_BACKFILL_DAYS: int(user_input.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)),
+                        CONF_BACKFILL_DAYS: backfill_days,
                         CONF_TEMP_OFFSET: float(user_input.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET)),
                     },
                 )
@@ -221,6 +248,7 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> dict[str, Any]:
         cfg = {**self.config_entry.data, **self.config_entry.options}
         is_house = cfg.get(CONF_KIND) == CONF_KIND_HOUSE
+        errors: dict[str, str] = {}
         if user_input is not None:
             if is_house:
                 return self.async_create_entry(
@@ -233,18 +261,24 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
                         CONF_INFLUX_PASSWORD: _clean_optional(user_input.get(CONF_INFLUX_PASSWORD)) or cfg.get(CONF_INFLUX_PASSWORD),
                     }
                 )
-            return self.async_create_entry(
-                data={
-                    CONF_CLIMATE_ENTITY: _clean_entity_list(user_input.get(CONF_CLIMATE_ENTITY)),
-                    CONF_TEMP_SENSOR: _clean_optional(user_input.get(CONF_TEMP_SENSOR)),
-                    CONF_TARGET_ENTITY: _clean_optional(user_input.get(CONF_TARGET_ENTITY)),
-                    CONF_ECO_ENTITY: _clean_optional(user_input.get(CONF_ECO_ENTITY)),
-                    CONF_VALVE_ENTITY: _clean_entity_list(user_input.get(CONF_VALVE_ENTITY)),
-                    CONF_SENSOR_BIAS: bool(user_input.get(CONF_SENSOR_BIAS, False)),
-                    CONF_SENSOR_MAX_AGE: int(user_input.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN)),
-                    CONF_BACKFILL_DAYS: int(user_input.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)),
-                    CONF_TEMP_OFFSET: float(user_input.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET)),
-                }
+            backfill_days = _parse_backfill_days(
+                user_input.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)
             )
+            if backfill_days is None:
+                errors[CONF_BACKFILL_DAYS] = "backfill_days_range"
+            else:
+                return self.async_create_entry(
+                    data={
+                        CONF_CLIMATE_ENTITY: _clean_entity_list(user_input.get(CONF_CLIMATE_ENTITY)),
+                        CONF_TEMP_SENSOR: _clean_optional(user_input.get(CONF_TEMP_SENSOR)),
+                        CONF_TARGET_ENTITY: _clean_optional(user_input.get(CONF_TARGET_ENTITY)),
+                        CONF_ECO_ENTITY: _clean_optional(user_input.get(CONF_ECO_ENTITY)),
+                        CONF_VALVE_ENTITY: _clean_entity_list(user_input.get(CONF_VALVE_ENTITY)),
+                        CONF_SENSOR_BIAS: bool(user_input.get(CONF_SENSOR_BIAS, False)),
+                        CONF_SENSOR_MAX_AGE: int(user_input.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN)),
+                        CONF_BACKFILL_DAYS: backfill_days,
+                        CONF_TEMP_OFFSET: float(user_input.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET)),
+                    }
+                )
         schema = _house_schema(cfg) if is_house else _room_schema(cfg, include_name=False)
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

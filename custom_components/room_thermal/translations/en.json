@@ -13,7 +13,11 @@
         "title": "House settings",
         "data": {
           "outdoor_sensor": "Outdoor temperature sensor",
-          "safety_margin_min": "Safety margin for lead time (minutes)"
+          "safety_margin_min": "Safety margin for lead time (minutes)",
+          "influx_url": "InfluxDB URL",
+          "influx_db": "InfluxDB database",
+          "influx_user": "InfluxDB username (optional)",
+          "influx_password": "InfluxDB password (optional)"
         }
       },
       "room": {
@@ -36,7 +40,8 @@
       "already_configured": "This entry already exists."
     },
     "error": {
-      "name_required": "Please enter a room name."
+      "name_required": "Please enter a room name.",
+      "backfill_days_range": "Please enter 0 to 180 days."
     }
   },
   "options": {
@@ -46,6 +51,10 @@
         "data": {
           "outdoor_sensor": "Outdoor temperature sensor",
           "safety_margin_min": "Safety margin for lead time (minutes)",
+          "influx_url": "InfluxDB URL",
+          "influx_db": "InfluxDB database",
+          "influx_user": "InfluxDB username (optional)",
+          "influx_password": "InfluxDB password (optional)",
           "climate_entity": "Climate entities (TRVs, multiple allowed)",
           "temp_sensor": "Room temperature sensor (optional)",
           "target_entity": "Target temperature helper (optional)",

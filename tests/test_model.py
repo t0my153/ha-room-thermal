@@ -108,6 +108,68 @@ def test_bias():
     print("bias ok:", m.bias_offset)
 
 
+def test_replay_after_live_timestamp():
+    """Backfill replay must still learn after a live timestamp set the rate limiter."""
+    # Heating: live samples at a newer timestamp, then rewind into history.
+    m = RoomModel(safety_margin_min=10.0)
+    t0 = 1_800_000_000.0
+    t_live = t0 + 400_000.0
+    target = 20.0
+    rate = 3.0
+    for step in range(0, 31):
+        t = t_live + step * 300.0
+        temp = min(target, 17.0 + rate * (step * 300.0) / 3600.0)
+        m.update(t, temp, target, 17.0, True, 100.0, 2.0)
+    assert m.stats.heat_n > 0
+    live_last_heat = m.last_heat_update
+    assert live_last_heat >= t_live
+
+    m.break_continuity()
+    assert m.last_heat_update == 0.0 and m.last_cool_update == 0.0
+    heat_before = m.stats.heat_n
+    for step in range(0, 31):
+        t = t0 + step * 300.0
+        temp = min(target, 17.0 + rate * (step * 300.0) / 3600.0)
+        m.update(t, temp, target, 17.0, True, 100.0, 2.0)
+    assert m.stats.heat_n > heat_before, (heat_before, m.stats.heat_n)
+    assert m.last_heat_update < live_last_heat
+
+    # Repeated backfill after another live sample must learn again.
+    for step in range(0, 31):
+        t = t_live + step * 300.0
+        temp = min(target, 17.0 + rate * (step * 300.0) / 3600.0)
+        m.update(t, temp, target, 17.0, True, 100.0, 2.0)
+    m.break_continuity()
+    heat_before = m.stats.heat_n
+    for step in range(0, 31):
+        t = t0 + step * 300.0
+        temp = min(target, 17.0 + rate * (step * 300.0) / 3600.0)
+        m.update(t, temp, target, 17.0, True, 100.0, 2.0)
+    assert m.stats.heat_n > heat_before, (heat_before, m.stats.heat_n)
+
+    # Cooling: same regression for the cool-down rate limiter.
+    mc = RoomModel(safety_margin_min=10.0)
+    outdoor = 2.0
+    tau = 50.0
+    for step in range(0, 145):
+        t = t_live + step * 300.0
+        temp = outdoor + (21.0 - outdoor) * math.exp(-(step * 300.0 / 3600.0) / tau)
+        mc.update(t, temp, 20.0, 18.0, False, 0.0, outdoor)
+    assert mc.stats.cool_n > 0
+    live_last_cool = mc.last_cool_update
+    assert live_last_cool >= t_live
+
+    mc.break_continuity()
+    cool_before = mc.stats.cool_n
+    for step in range(0, 145):
+        t = t0 + step * 300.0
+        temp = outdoor + (21.0 - outdoor) * math.exp(-(step * 300.0 / 3600.0) / tau)
+        mc.update(t, temp, 20.0, 18.0, False, 0.0, outdoor)
+    assert mc.stats.cool_n > cool_before, (cool_before, mc.stats.cool_n)
+    assert mc.last_cool_update < live_last_cool
+    print("replay after live timestamp ok:", m.stats.heat_n, mc.stats.cool_n)
+
+
 def test_unknown():
     m = RoomModel()
     a = m.update(1_800_000_000.0, None, 21.0, 18.0, False, None, None)
@@ -123,5 +185,6 @@ if __name__ == "__main__":
     test_persistence()
     test_jump_rejected()
     test_bias()
+    test_replay_after_live_timestamp()
     test_unknown()
     print("ALL TESTS PASSED")

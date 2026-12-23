@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 import voluptuous as vol
 
@@ -13,7 +14,6 @@ from .const import (
     CONF_KIND,
     CONF_KIND_HOUSE,
     CONF_KIND_ROOM,
-    CONF_ROOM_NAME,
     CONF_SAFETY_MARGIN,
     CONF_BACKFILL_DAYS,
     DEFAULT_SAFETY_MARGIN,
@@ -33,11 +33,24 @@ RESET_SCHEMA = vol.Schema(
         vol.Optional("room"): cv.string,
     }
 )
+
+
+def _validate_days(value: object) -> float:
+    """Validate backfill days as a finite number within 0..180."""
+    try:
+        days = float(value)
+    except (TypeError, ValueError) as err:
+        raise vol.Invalid("days must be a number") from err
+    if not math.isfinite(days) or days < 0 or days > 180:
+        raise vol.Invalid("days must be between 0 and 180")
+    return days
+
+
 BACKFILL_SCHEMA = vol.Schema(
     {
         vol.Optional("entry_id"): cv.string,
         vol.Optional("room"): cv.string,
-        vol.Optional("days"): vol.Coerce(float),
+        vol.Optional("days"): _validate_days,
         vol.Optional("reset", default=False): cv.boolean,
     }
 )
@@ -71,7 +84,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             if room and coordinator.room_name.casefold() != str(room).casefold():
                 continue
             count = await coordinator.async_backfill_history(days=days, reset=reset)
-            if count:
+            if count or reset:
                 await coordinator.async_request_refresh()
             _LOGGER.info("Backfill fuer Raum %s: %d gueltige Zeitpunkte", coordinator.room_name, count)
 
@@ -107,8 +120,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     stats = coordinator.model.stats
     observations = sum(getattr(stats, name, 0) for name in ("heat_n", "cool_n", "tau_n"))
+    raw_backfill_days = config.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)
     try:
-        backfill_days = float(config.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS) or 0)
+        backfill_days = float(
+            DEFAULT_BACKFILL_DAYS if raw_backfill_days is None else raw_backfill_days
+        )
     except (TypeError, ValueError):
         backfill_days = float(DEFAULT_BACKFILL_DAYS)
     if observations == 0 and backfill_days > 0:

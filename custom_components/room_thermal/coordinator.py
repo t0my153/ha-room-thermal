@@ -1,7 +1,9 @@
 """Data coordinator for one room."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 from bisect import bisect_right
 from datetime import timedelta, timezone
 from typing import Any
@@ -36,7 +38,6 @@ from .const import (
     DEFAULT_SENSOR_MAX_AGE_MIN,
     DEFAULT_TEMP_OFFSET,
     DOMAIN,
-    SENSOR_STALE_SECONDS,
     STORAGE_VERSION,
     UPDATE_INTERVAL_SECONDS,
 )
@@ -102,10 +103,12 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         self.config = config
         self.room_name: str = config["room_name"]
+        raw_margin = config.get(CONF_SAFETY_MARGIN, DEFAULT_SAFETY_MARGIN)
         self.safety_margin_min = float(
-            config.get(CONF_SAFETY_MARGIN, DEFAULT_SAFETY_MARGIN) or DEFAULT_SAFETY_MARGIN
+            DEFAULT_SAFETY_MARGIN if raw_margin is None else raw_margin
         )
         self.model = RoomModel(safety_margin_min=self.safety_margin_min)
+        self._backfill_lock = asyncio.Lock()
         self._store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         super().__init__(
             hass,
@@ -126,8 +129,32 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_backfill_history(self, days: float | None = None, reset: bool = False) -> int:
         """Replay historical InfluxDB data, skipping incomplete reference segments."""
+        async with self._backfill_lock:
+            return await self._async_backfill_history_locked(days=days, reset=reset)
+
+    async def _async_backfill_history_locked(self, days: float | None = None, reset: bool = False) -> int:
+        """Backfill implementation; caller holds the backfill lock."""
         import aiohttp
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        if days is None:
+            days = self.config.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)
+        try:
+            days = float(days)
+        except (TypeError, ValueError):
+            days = float(DEFAULT_BACKFILL_DAYS)
+        if not math.isfinite(days):
+            days = float(DEFAULT_BACKFILL_DAYS)
+        days = min(days, 180.0)
+        if days <= 0:
+            if reset:
+                self.model.reset_learning()
+                await self._store.async_save(self.model.to_dict())
+                _LOGGER.info(
+                    "room_thermal Lernen fuer %s zurueckgesetzt (Backfill deaktiviert)",
+                    self.room_name,
+                )
+            return 0
 
         house = get_house_config(self.hass)
         url = house.get(CONF_INFLUX_URL)
@@ -135,18 +162,13 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not url or not db:
             _LOGGER.warning("room_thermal Backfill: InfluxDB ist nicht konfiguriert")
             return 0
-        if days is None:
-            days = self.config.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)
-        try:
-            days = float(days)
-        except (TypeError, ValueError):
-            days = float(DEFAULT_BACKFILL_DAYS)
-        days = min(days, 180.0)
-        if days <= 0:
+        climate_ids = _as_entity_list(self.config.get(CONF_CLIMATE_ENTITY))
+        if not climate_ids:
+            _LOGGER.warning(
+                "room_thermal Backfill %s: keine Klima-Entity konfiguriert",
+                self.room_name,
+            )
             return 0
-        if reset:
-            self.model.reset_learning()
-        self.model.break_continuity()
 
         user = house.get(CONF_INFLUX_USER) or ""
         password = house.get(CONF_INFLUX_PASSWORD) or ""
@@ -247,9 +269,6 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return None
             return times[idx], values[idx]
 
-        climate_ids = _as_entity_list(self.config.get(CONF_CLIMATE_ENTITY))
-        if not climate_ids:
-            return 0
         try:
             climate_streams = {cid: await climate_stream(cid) for cid in climate_ids}
             temp_sensor = self.config.get(CONF_TEMP_SENSOR)
@@ -266,11 +285,21 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("room_thermal Backfill fuer %s fehlgeschlagen: %s", self.room_name, err)
             return 0
 
+        if outdoor_entity and (outdoor_stream is None or not outdoor_stream[0]):
+            _LOGGER.warning(
+                "room_thermal Backfill %s: Aussentemperatur-Stream ist leer, Abbruch",
+                self.room_name,
+            )
+            return 0
+
+        # Only clear/break existing learning after all streams were fetched.
+        if reset:
+            self.model.reset_learning()
+        self.model.break_continuity()
+
         max_age_sec = max(1, int(self.config.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN) or DEFAULT_SENSOR_MAX_AGE_MIN)) * 60
         bias_mode = bool(self.config.get(CONF_SENSOR_BIAS))
         offset = float(self.config.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET) or 0.0)
-        if outdoor_stream is not None and not outdoor_stream[0]:
-            outdoor_stream = None
 
         now_ts = end.timestamp()
         t = int(start.timestamp())
@@ -278,13 +307,20 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         last_ok: int | None = None
         accepted = 0
         skipped = 0
+        iterations = 0
         while t <= now_ts:
+            iterations += 1
+            if iterations % 200 == 0:
+                await asyncio.sleep(0)
             clim = []
+            climate_fresh = True
             for cid in climate_ids:
                 ev = latest(climate_streams.get(cid), t)
-                if ev is not None:
-                    clim.append(ev[1])
-            if not clim:
+                if ev is None or t - ev[0] > 3600:
+                    climate_fresh = False
+                    break
+                clim.append(ev[1])
+            if not climate_fresh or not clim:
                 skipped += 1
                 t += 300
                 continue
@@ -294,8 +330,11 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             target = None
             if target_stream is not None:
                 ev = latest(target_stream, t)
-                if ev is not None:
-                    target = ev[1]
+                if ev is None:
+                    skipped += 1
+                    t += 300
+                    continue
+                target = ev[1]
             if target is None and targets:
                 target = round(sum(targets) / len(targets), 2)
             if target is None:
@@ -305,8 +344,11 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             eco_target = None
             if eco_stream is not None:
                 ev = latest(eco_stream, t)
-                if ev is not None:
-                    eco_target = ev[1]
+                if ev is None:
+                    skipped += 1
+                    t += 300
+                    continue
+                eco_target = ev[1]
             if eco_target is None:
                 eco_target = max(7.0, target - 2.0)
 
@@ -339,7 +381,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             valve_vals = []
             for vid, stream in valve_streams.items():
                 ev = latest(stream, t)
-                if ev is not None:
+                if ev is not None and t - ev[0] <= 21600:
                     valve_vals.append(ev[1])
             valve = max(valve_vals) if valve_vals else None
             heating = heating_any or (
@@ -370,6 +412,22 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return accepted
 
     async def _async_update_data(self) -> dict[str, Any]:
+        if self._backfill_lock.locked():
+            if isinstance(self.data, dict):
+                return dict(self.data)
+            return {
+                "available": False,
+                "phase": "unknown",
+                "temperature_source": None,
+                "sensor_stale": False,
+                "reference_age_min": None,
+                "sensor_bias_mode": bool(self.config.get(CONF_SENSOR_BIAS)),
+                "climate_count": 0,
+                "heating_flag": False,
+                "valve_position": None,
+                "last_update": dt_util.utcnow().timestamp(),
+            }
+
         house = get_house_config(self.hass)
         try:
             house_margin = float(house.get(CONF_SAFETY_MARGIN, self.safety_margin_min))
@@ -418,8 +476,16 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not current_temps:
                 raise UpdateFailed(f"Keine gueltige TRV-Temperatur fuer {self.room_name}")
             base = sum(current_temps) / len(current_temps) + offset
+            if sensor_id and (
+                sensor_state is None
+                or sensor_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+                or sensor_value is None
+            ):
+                stale = True
             if sensor_id and sensor_value is not None and sensor_state is not None:
                 updated = getattr(sensor_state, "last_updated", None)
+                if updated is not None and updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=timezone.utc)
                 ref_ts = updated.timestamp() if updated is not None else 0.0
                 self.model.update_bias(ref_ts, sensor_value, base)
                 if age is not None and age > max(6 * 3600, max_age_min * 60):
@@ -428,6 +494,8 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             source = "climate+bias" if self.model.bias_n else "climate"
         else:
             if sensor_id:
+                if sensor_state is None or sensor_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                    stale = True
                 if sensor_value is not None and (age is None or age <= max_age_min * 60):
                     temp = sensor_value
                     source = "sensor"

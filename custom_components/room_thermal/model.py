@@ -183,7 +183,15 @@ class RoomModel:
     def from_dict(cls, data: dict[str, Any] | None, safety_margin_min: float | None = None) -> "RoomModel":
         data = data or {}
         model = cls(
-            safety_margin_min=safety_margin_min if safety_margin_min is not None else float(data.get("safety_margin_min") or 10.0),
+            safety_margin_min=(
+                safety_margin_min
+                if safety_margin_min is not None
+                else (
+                    10.0
+                    if data.get("safety_margin_min") is None
+                    else float(data.get("safety_margin_min"))
+                )
+            ),
             window_min=float(data.get("window_min") or 60.0),
             min_samples=int(data.get("min_samples") or 4),
         )
@@ -243,6 +251,10 @@ class RoomModel:
         self.warmup_active = None
         self._warmup_off_since = None
         self.cooldown_active = None
+        # Allow historical replay (and repeated backfills) after live samples
+        # set a newer update timestamp for these rate limiters.
+        self.last_heat_update = 0.0
+        self.last_cool_update = 0.0
 
     # ------------------------------------------------------------------ sampling
     def add_sample(self, ts: float, temp: float) -> None:
