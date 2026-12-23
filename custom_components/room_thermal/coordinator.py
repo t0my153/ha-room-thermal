@@ -585,9 +585,35 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if state.attributes.get("hvac_action") == "heating":
                 heating_any = True
         if not climates:
-            raise UpdateFailed(
-                f"Keine Klima-Entity verfuegbar fuer {self.room_name}: {climate_ids}"
-            )
+            now_ts = dt_util.utcnow().timestamp()
+            return {
+                "available": False,
+                "phase": "unknown",
+                "temp": None,
+                "target": None,
+                "eco_target": None,
+                "temperature_source": None,
+                "sensor_stale": True,
+                "reference_age_min": None,
+                "sensor_bias_mode": bool(self.config.get(CONF_SENSOR_BIAS)),
+                "climate_count": 0,
+                "heating_flag": False,
+                "valve_position": None,
+                "last_update": now_ts,
+                "comfort_temp": self._setpoints.get("comfort_temp"),
+                "eco_temp": self._setpoints.get("eco_temp"),
+                "effective_mode": "unknown",
+                "shadow_target": None,
+                "override_mode": self._setpoints.get("override_mode"),
+                "override_until": self._setpoints.get("override_until"),
+                "boost_active": False,
+                "boost_until": self._setpoints.get("boost_until"),
+                "boost_remaining_min": 0.0,
+                "health": "red",
+                "health_reasons": ["climate_unavailable"],
+                "control_active": False,
+                "shadow_mode": True,
+            }
 
         temp: float | None = None
         source = "climate"
