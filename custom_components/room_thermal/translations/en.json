@@ -1,0 +1,146 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Room Thermal",
+        "description": "Create the house settings once, then add rooms. This version never writes to heating entities.",
+        "menu_options": {
+          "house": "House / outdoor temperature",
+          "room": "Add room"
+        }
+      },
+      "house": {
+        "title": "House settings",
+        "data": {
+          "outdoor_sensor": "Outdoor temperature sensor",
+          "safety_margin_min": "Safety margin for lead time (minutes)"
+        }
+      },
+      "room": {
+        "title": "Add room",
+        "data": {
+          "room_name": "Room name",
+          "climate_entity": "Climate entities (TRVs, multiple allowed)",
+          "temp_sensor": "Room temperature sensor (optional)",
+          "target_entity": "Target temperature helper (optional)",
+          "eco_entity": "Eco target helper (optional)",
+          "valve_entity": "Valve position sensors (optional, multiple allowed)",
+          "temp_offset": "Temperature offset (K)",
+          "sensor_bias_mode": "Average-bias correction only (slow sensors, e.g. smoke detectors)",
+          "sensor_max_age_min": "Max. age of room sensor for direct use (minutes)",
+          "backfill_days": "Import history on first setup (days; 0 = off)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This entry already exists."
+    },
+    "error": {
+      "name_required": "Please enter a room name."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Edit Room Thermal",
+        "data": {
+          "outdoor_sensor": "Outdoor temperature sensor",
+          "safety_margin_min": "Safety margin for lead time (minutes)",
+          "climate_entity": "Climate entities (TRVs, multiple allowed)",
+          "temp_sensor": "Room temperature sensor (optional)",
+          "target_entity": "Target temperature helper (optional)",
+          "eco_entity": "Eco target helper (optional)",
+          "valve_entity": "Valve position sensors (optional, multiple allowed)",
+          "temp_offset": "Temperature offset (K)",
+          "sensor_bias_mode": "Average-bias correction only (slow sensors, e.g. smoke detectors)",
+          "sensor_max_age_min": "Max. age of room sensor for direct use (minutes)",
+          "backfill_days": "Import history on first setup (days; 0 = off)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "phase": {
+        "name": "Status",
+        "state": {
+          "heating": "Heating",
+          "cooling": "Cooling",
+          "holding": "Holding",
+          "unknown": "Unknown"
+        }
+      },
+      "temp": {
+        "name": "Room temperature"
+      },
+      "heat_rate": {
+        "name": "Heat-up rate"
+      },
+      "cool_rate": {
+        "name": "Cool-down rate"
+      },
+      "tau_h": {
+        "name": "Cool-down time constant"
+      },
+      "remaining_to_target": {
+        "name": "Time to target"
+      },
+      "lead_time": {
+        "name": "Lead time"
+      },
+      "cool_time_to_eco": {
+        "name": "Time to eco target"
+      },
+      "last_warmup": {
+        "name": "Last warm-up duration"
+      },
+      "last_cooldown": {
+        "name": "Last cool-down per 1 K"
+      },
+      "confidence": {
+        "name": "Learning confidence"
+      },
+      "bias_offset": {
+        "name": "Sensor bias correction"
+      }
+    }
+  },
+  "services": {
+    "reset_learning": {
+      "name": "Reset learning",
+      "description": "Clears learned rates/time constants for one or all rooms.",
+      "fields": {
+        "room": {
+          "name": "Room",
+          "description": "Optional room name; empty = all rooms."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Optional config entry id; empty = all rooms."
+        }
+      }
+    },
+    "backfill_history": {
+      "name": "Backfill history",
+      "description": "Replays available recorder history and learns only segments with complete reference data.",
+      "fields": {
+        "room": {
+          "name": "Room",
+          "description": "Optional room name; empty = all rooms."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Optional config entry id."
+        },
+        "days": {
+          "name": "Days",
+          "description": "Optional lookback in days (default from room config)."
+        },
+        "reset": {
+          "name": "Reset learning",
+          "description": "Clear learned values before replay."
+        }
+      }
+    }
+  }
+}

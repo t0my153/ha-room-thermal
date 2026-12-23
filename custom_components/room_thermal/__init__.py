@@ -1,0 +1,141 @@
+"""Raum-Thermik: learns warm-up and cool-down behaviour per room (read-only shadow mode)."""
+from __future__ import annotations
+
+import logging
+
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import config_validation as cv
+
+from .const import (
+    CONF_KIND,
+    CONF_KIND_HOUSE,
+    CONF_KIND_ROOM,
+    CONF_ROOM_NAME,
+    CONF_SAFETY_MARGIN,
+    CONF_BACKFILL_DAYS,
+    DEFAULT_SAFETY_MARGIN,
+    DEFAULT_BACKFILL_DAYS,
+    DOMAIN,
+)
+from .coordinator import RoomThermalCoordinator, get_house_config
+
+PLATFORMS = ["sensor"]
+_LOGGER = logging.getLogger(__name__)
+
+SERVICE_RESET_LEARNING = "reset_learning"
+SERVICE_BACKFILL_HISTORY = "backfill_history"
+RESET_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+        vol.Optional("room"): cv.string,
+    }
+)
+BACKFILL_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+        vol.Optional("room"): cv.string,
+        vol.Optional("days"): vol.Coerce(float),
+        vol.Optional("reset", default=False): cv.boolean,
+    }
+)
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register integration-wide services."""
+
+    async def _async_reset_learning(call: ServiceCall) -> None:
+        entry_id = call.data.get("entry_id")
+        room = call.data.get("room")
+        coordinators: dict[str, RoomThermalCoordinator] = hass.data.get(DOMAIN, {})
+        for eid, coordinator in coordinators.items():
+            if entry_id and eid != entry_id:
+                continue
+            if room and coordinator.room_name.casefold() != str(room).casefold():
+                continue
+            coordinator.model.reset_learning()
+            await coordinator.async_request_refresh()
+            _LOGGER.info("Lernwerte fuer Raum %s zurueckgesetzt", coordinator.room_name)
+
+    async def _async_backfill_history(call: ServiceCall) -> None:
+        entry_id = call.data.get("entry_id")
+        room = call.data.get("room")
+        days = call.data.get("days")
+        reset = bool(call.data.get("reset", False))
+        coordinators: dict[str, RoomThermalCoordinator] = hass.data.get(DOMAIN, {})
+        for eid, coordinator in coordinators.items():
+            if entry_id and eid != entry_id:
+                continue
+            if room and coordinator.room_name.casefold() != str(room).casefold():
+                continue
+            count = await coordinator.async_backfill_history(days=days, reset=reset)
+            if count:
+                await coordinator.async_request_refresh()
+            _LOGGER.info("Backfill fuer Raum %s: %d gueltige Zeitpunkte", coordinator.room_name, count)
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_RESET_LEARNING, _async_reset_learning, schema=RESET_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_BACKFILL_HISTORY, _async_backfill_history, schema=BACKFILL_SCHEMA
+    )
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Set up a house or room entry."""
+    hass.data.setdefault(DOMAIN, {})
+    kind = entry.data.get(CONF_KIND)
+    if kind == CONF_KIND_HOUSE:
+        entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+        return True
+
+    config = {**entry.data, **entry.options}
+    house = get_house_config(hass)
+    config.setdefault(
+        CONF_SAFETY_MARGIN,
+        house.get(CONF_SAFETY_MARGIN, DEFAULT_SAFETY_MARGIN),
+    )
+    coordinator = RoomThermalCoordinator(hass, entry, config)
+    await coordinator.async_load()
+    await coordinator.async_config_entry_first_refresh()
+    hass.data[DOMAIN][entry.entry_id] = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    stats = coordinator.model.stats
+    observations = sum(getattr(stats, name, 0) for name in ("heat_n", "cool_n", "tau_n"))
+    try:
+        backfill_days = float(config.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS) or 0)
+    except (TypeError, ValueError):
+        backfill_days = float(DEFAULT_BACKFILL_DAYS)
+    if observations == 0 and backfill_days > 0:
+        async def _initial_backfill() -> None:
+            count = await coordinator.async_backfill_history(days=backfill_days)
+            if count:
+                await coordinator.async_request_refresh()
+
+        entry.async_create_background_task(
+            hass, _initial_backfill(), name=f"room_thermal initial backfill {entry.entry_id}"
+        )
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload a config entry."""
+    if entry.data.get(CONF_KIND) == CONF_KIND_ROOM:
+        await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    return True
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload room or all room entries when options changed."""
+    if entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+        for other in hass.config_entries.async_entries(DOMAIN):
+            if other.entry_id != entry.entry_id and other.data.get(CONF_KIND) == CONF_KIND_ROOM:
+                hass.async_create_task(hass.config_entries.async_reload(other.entry_id))
+    else:
+        await hass.config_entries.async_reload(entry.entry_id)

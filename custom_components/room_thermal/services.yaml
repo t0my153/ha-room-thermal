@@ -1,0 +1,42 @@
+reset_learning:
+  name: Lernwerte zuruecksetzen
+  description: Loescht die gelernten Raten und Zeitkonstanten eines Raums oder aller Raeume.
+  fields:
+    room:
+      name: Raum
+      description: Optionaler Raumname; leer = alle Raeume.
+      selector:
+        text:
+    entry_id:
+      name: Eintrags-ID
+      description: Optionale Config-Entry-ID; leer = alle Raeume.
+      selector:
+        text:
+
+backfill_history:
+  name: Historie nachladen
+  description: Liest InfluxDB-Historie ein und lernt nur Abschnitte, in denen alle Referenzdaten lueckenlos verfuegbar waren.
+  fields:
+    room:
+      name: Raum
+      description: Optionaler Raumname; leer = alle Raeume.
+      selector:
+        text:
+    entry_id:
+      name: Eintrags-ID
+      description: Optionale Config-Entry-ID; leer = alle Raeume.
+      selector:
+        text:
+    days:
+      name: Tage
+      description: Optionaler Rueckblick in Tagen (Standard aus Raumkonfiguration).
+      selector:
+        number:
+          min: 1
+          max: 180
+          unit_of_measurement: d
+    reset:
+      name: Lernen zuruecksetzen
+      description: Vor dem Nachladen alle gelernten Werte loeschen.
+      selector:
+        boolean:

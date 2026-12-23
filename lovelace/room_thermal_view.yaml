@@ -1,0 +1,29 @@
+# Beispiel-View für ein Dashboard (Lovelace YAML-Modus)
+# Entity-IDs an die eigenen Raumnamen anpassen (Beispiel: room1, room2).
+title: Raum-Thermik
+path: room-thermal
+icon: mdi:thermometer-lines
+cards:
+  - type: markdown
+    content: >
+      **Raum-Thermik (Shadow-Mode)** – lernt Aufwärm- und Abkühlzeiten.
+      Keine Schreibzugriffe auf die Heizung. Vorlaufzeit = Restzeit + Zuschlag.
+  - type: entities
+    title: Raum 1 (Beispiel)
+    entities:
+      - sensor.room1_status
+      - sensor.room1_raumtemperatur
+      - sensor.room1_vorlaufzeit
+      - sensor.room1_aufheizrate
+      - sensor.room1_abkuehlrate
+      - sensor.room1_zeitkonstante_abkuehlung
+      - sensor.room1_lernvertrauen
+  - type: entities
+    title: Raum 2 (Beispiel)
+    entities:
+      - sensor.room2_status
+      - sensor.room2_raumtemperatur
+      - sensor.room2_vorlaufzeit
+      - sensor.room2_aufheizrate
+      - sensor.room2_abkuehlrate
+      - sensor.room2_lernvertrauen

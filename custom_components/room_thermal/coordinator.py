@@ -1,0 +1,489 @@
+"""Data coordinator for one room."""
+from __future__ import annotations
+
+import logging
+from bisect import bisect_right
+from datetime import timedelta, timezone
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_CLIMATE_ENTITY,
+    CONF_ECO_ENTITY,
+    CONF_KIND,
+    CONF_KIND_HOUSE,
+    CONF_OUTDOOR_SENSOR,
+    CONF_SAFETY_MARGIN,
+    CONF_TARGET_ENTITY,
+    CONF_TEMP_OFFSET,
+    CONF_TEMP_SENSOR,
+    CONF_VALVE_ENTITY,
+    CONF_SENSOR_BIAS,
+    CONF_SENSOR_MAX_AGE,
+    CONF_BACKFILL_DAYS,
+    CONF_INFLUX_URL,
+    CONF_INFLUX_DB,
+    CONF_INFLUX_USER,
+    CONF_INFLUX_PASSWORD,
+    DEFAULT_BACKFILL_DAYS,
+    DEFAULT_SAFETY_MARGIN,
+    DEFAULT_SENSOR_MAX_AGE_MIN,
+    DEFAULT_TEMP_OFFSET,
+    DOMAIN,
+    SENSOR_STALE_SECONDS,
+    STORAGE_VERSION,
+    UPDATE_INTERVAL_SECONDS,
+)
+from .model import RoomModel
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def get_house_config(hass: HomeAssistant) -> dict[str, Any]:
+    """Return merged house config from the single house config entry."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+            return {**entry.data, **entry.options}
+    return {}
+
+
+def _as_entity_list(value: Any) -> list[str]:
+    if value in (None, ""):
+        return []
+    if isinstance(value, str):
+        return [value]
+    try:
+        return [str(item) for item in value if item not in (None, "")]
+    except TypeError:
+        return [str(value)]
+
+
+def _state_float(hass: HomeAssistant, entity_id: str | None) -> float | None:
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        return None
+    try:
+        return float(state.state)
+    except (TypeError, ValueError):
+        return None
+
+
+def _state_age_seconds(state: Any) -> float | None:
+    updated = getattr(state, "last_updated", None) or getattr(state, "last_reported", None)
+    if updated is None:
+        return None
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    return (dt_util.utcnow() - updated).total_seconds()
+
+
+def _attr_float(state: Any, key: str) -> float | None:
+    try:
+        value = state.attributes.get(key)
+        if value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Polls one room, feeds the pure-Python RoomModel and learns continuously."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, config: dict[str, Any]) -> None:
+        self.entry = entry
+        self.config = config
+        self.room_name: str = config["room_name"]
+        self.safety_margin_min = float(
+            config.get(CONF_SAFETY_MARGIN, DEFAULT_SAFETY_MARGIN) or DEFAULT_SAFETY_MARGIN
+        )
+        self.model = RoomModel(safety_margin_min=self.safety_margin_min)
+        self._store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN} {self.room_name}",
+            update_interval=timedelta(seconds=UPDATE_INTERVAL_SECONDS),
+        )
+
+    async def async_load(self) -> None:
+        """Load persisted learning data; tolerate missing/corrupt data."""
+        try:
+            stored = await self._store.async_load()
+            if stored:
+                self.model = RoomModel.from_dict(stored, safety_margin_min=self.safety_margin_min)
+        except Exception:  # noqa: BLE001 - never block setup because of old data
+            _LOGGER.exception("Gespeicherte Lernwerte fuer %s konnten nicht geladen werden", self.room_name)
+            self.model = RoomModel(safety_margin_min=self.safety_margin_min)
+
+    async def async_backfill_history(self, days: float | None = None, reset: bool = False) -> int:
+        """Replay historical InfluxDB data, skipping incomplete reference segments."""
+        import aiohttp
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        house = get_house_config(self.hass)
+        url = house.get(CONF_INFLUX_URL)
+        db = house.get(CONF_INFLUX_DB)
+        if not url or not db:
+            _LOGGER.warning("room_thermal Backfill: InfluxDB ist nicht konfiguriert")
+            return 0
+        if days is None:
+            days = self.config.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)
+        try:
+            days = float(days)
+        except (TypeError, ValueError):
+            days = float(DEFAULT_BACKFILL_DAYS)
+        days = min(days, 180.0)
+        if days <= 0:
+            return 0
+        if reset:
+            self.model.reset_learning()
+        self.model.break_continuity()
+
+        user = house.get(CONF_INFLUX_USER) or ""
+        password = house.get(CONF_INFLUX_PASSWORD) or ""
+        session = async_get_clientsession(self.hass)
+        query_url = str(url).rstrip("/") + "/query"
+        auth = aiohttp.BasicAuth(str(user), str(password)) if user or password else None
+
+        async def influx_query(query: str) -> list[dict[str, Any]]:
+            async with session.get(
+                query_url, params={"db": db, "q": query}, auth=auth, timeout=aiohttp.ClientTimeout(total=90)
+            ) as resp:
+                resp.raise_for_status()
+                payload = await resp.json(content_type=None)
+            results = payload.get("results") or []
+            if results and results[0].get("error"):
+                raise RuntimeError(str(results[0].get("error")))
+            return (results[0].get("series") or []) if results else []
+
+        start = dt_util.utcnow() - timedelta(days=days)
+        end = dt_util.utcnow()
+        fetch_start = start - timedelta(days=1)
+        start_s = fetch_start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        end_s = end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def tag_for(entity_id: str) -> str:
+            return entity_id.split(".", 1)[1] if "." in entity_id else entity_id
+
+        def parse_ts(value: Any) -> float | None:
+            dt = dt_util.parse_datetime(str(value)) if value is not None else None
+            if dt is None:
+                return None
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+
+        async def numeric_stream(entity_id: str, measurement: str) -> tuple[list[float], list[float]]:
+            tag = tag_for(entity_id).replace("'", "\\'")
+            query = (
+                f'SELECT "value" FROM "{measurement}" '
+                f"WHERE \"entity_id\"='{tag}' AND time >= '{start_s}' AND time <= '{end_s}'"
+            )
+            series = await influx_query(query)
+            times: list[float] = []
+            values: list[float] = []
+            for item in series:
+                for row in item.get("values") or []:
+                    ts = parse_ts(row[0])
+                    try:
+                        val = float(row[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if ts is not None:
+                        times.append(ts)
+                        values.append(val)
+            pairs = sorted(zip(times, values))
+            return [p[0] for p in pairs], [p[1] for p in pairs]
+
+        async def climate_stream(entity_id: str) -> tuple[list[float], list[dict[str, Any]]]:
+            tag = tag_for(entity_id).replace("'", "\\'")
+            query = (
+                'SELECT "temperature","current_temperature","hvac_action_str","state" FROM "state" '
+                f"WHERE \"entity_id\"='{tag}' AND time >= '{start_s}' AND time <= '{end_s}'"
+            )
+            series = await influx_query(query)
+            times: list[float] = []
+            rows: list[dict[str, Any]] = []
+            for item in series:
+                cols = item.get("columns") or []
+                idx = {name: i for i, name in enumerate(cols)}
+                for row in item.get("values") or []:
+                    ts = parse_ts(row[0])
+                    if ts is None:
+                        continue
+                    def num(name: str) -> float | None:
+                        i = idx.get(name)
+                        if i is None or i >= len(row) or row[i] is None:
+                            return None
+                        try:
+                            return float(row[i])
+                        except (TypeError, ValueError):
+                            return None
+                    action = row[idx["hvac_action_str"]] if "hvac_action_str" in idx and idx["hvac_action_str"] < len(row) else None
+                    times.append(ts)
+                    rows.append({
+                        "temperature": num("temperature"),
+                        "current_temperature": num("current_temperature"),
+                        "hvac_action": action,
+                    })
+            pairs = sorted(zip(times, rows), key=lambda x: x[0])
+            return [p[0] for p in pairs], [p[1] for p in pairs]
+
+        def latest(stream: tuple[list[float], list[Any]] | None, at: float) -> Any | None:
+            if not stream:
+                return None
+            times, values = stream
+            idx = bisect_right(times, at) - 1
+            if idx < 0:
+                return None
+            return times[idx], values[idx]
+
+        climate_ids = _as_entity_list(self.config.get(CONF_CLIMATE_ENTITY))
+        if not climate_ids:
+            return 0
+        try:
+            climate_streams = {cid: await climate_stream(cid) for cid in climate_ids}
+            temp_sensor = self.config.get(CONF_TEMP_SENSOR)
+            temp_stream = await numeric_stream(temp_sensor, "°C") if temp_sensor else None
+            target_entity = self.config.get(CONF_TARGET_ENTITY)
+            target_stream = await numeric_stream(target_entity, "°C") if target_entity else None
+            eco_entity = self.config.get(CONF_ECO_ENTITY)
+            eco_stream = await numeric_stream(eco_entity, "°C") if eco_entity else None
+            outdoor_entity = house.get(CONF_OUTDOOR_SENSOR)
+            outdoor_stream = await numeric_stream(outdoor_entity, "°C") if outdoor_entity else None
+            valve_ids = _as_entity_list(self.config.get(CONF_VALVE_ENTITY))
+            valve_streams = {vid: await numeric_stream(vid, "%") for vid in valve_ids}
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("room_thermal Backfill fuer %s fehlgeschlagen: %s", self.room_name, err)
+            return 0
+
+        max_age_sec = max(1, int(self.config.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN) or DEFAULT_SENSOR_MAX_AGE_MIN)) * 60
+        bias_mode = bool(self.config.get(CONF_SENSOR_BIAS))
+        offset = float(self.config.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET) or 0.0)
+        if outdoor_stream is not None and not outdoor_stream[0]:
+            outdoor_stream = None
+
+        now_ts = end.timestamp()
+        t = int(start.timestamp())
+        t = ((t // 300) + 1) * 300
+        last_ok: int | None = None
+        accepted = 0
+        skipped = 0
+        while t <= now_ts:
+            clim = []
+            for cid in climate_ids:
+                ev = latest(climate_streams.get(cid), t)
+                if ev is not None:
+                    clim.append(ev[1])
+            if not clim:
+                skipped += 1
+                t += 300
+                continue
+            targets = [r["temperature"] for r in clim if r.get("temperature") is not None]
+            current_temps = [r["current_temperature"] for r in clim if r.get("current_temperature") is not None]
+            heating_any = any(r.get("hvac_action") == "heating" for r in clim)
+            target = None
+            if target_stream is not None:
+                ev = latest(target_stream, t)
+                if ev is not None:
+                    target = ev[1]
+            if target is None and targets:
+                target = round(sum(targets) / len(targets), 2)
+            if target is None:
+                skipped += 1
+                t += 300
+                continue
+            eco_target = None
+            if eco_stream is not None:
+                ev = latest(eco_stream, t)
+                if ev is not None:
+                    eco_target = ev[1]
+            if eco_target is None:
+                eco_target = max(7.0, target - 2.0)
+
+            temp: float | None = None
+            if temp_stream is not None and not bias_mode:
+                ev = latest(temp_stream, t)
+                if ev is None or t - ev[0] > max_age_sec:
+                    skipped += 1
+                    t += 300
+                    continue
+                temp = ev[1] + offset
+            else:
+                if not current_temps:
+                    skipped += 1
+                    t += 300
+                    continue
+                temp = sum(current_temps) / len(current_temps) + offset
+                if bias_mode:
+                    temp += self.model.bias_offset
+
+            outdoor_val = None
+            if outdoor_stream is not None:
+                ev = latest(outdoor_stream, t)
+                if ev is None or t - ev[0] > 3600:
+                    skipped += 1
+                    t += 300
+                    continue
+                outdoor_val = ev[1]
+
+            valve_vals = []
+            for vid, stream in valve_streams.items():
+                ev = latest(stream, t)
+                if ev is not None:
+                    valve_vals.append(ev[1])
+            valve = max(valve_vals) if valve_vals else None
+            heating = heating_any or (
+                valve is not None and valve >= 5 and target is not None and temp < target + 0.2
+            )
+
+            if last_ok is not None and t - last_ok > 600:
+                self.model.break_continuity()
+            self.model.update(
+                now=float(t),
+                temp=temp,
+                target=target,
+                eco_target=eco_target,
+                heating=heating,
+                valve_position=valve,
+                outdoor=outdoor_val,
+            )
+            last_ok = t
+            accepted += 1
+            t += 300
+
+        self.model.break_continuity()
+        await self._store.async_save(self.model.to_dict())
+        _LOGGER.info(
+            "room_thermal Backfill %s: %d Zeitpunkte gelernt, %d wegen Datenluecken uebersprungen (%.1f Tage)",
+            self.room_name, accepted, skipped, days,
+        )
+        return accepted
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        house = get_house_config(self.hass)
+        try:
+            house_margin = float(house.get(CONF_SAFETY_MARGIN, self.safety_margin_min))
+            self.model.safety_margin_min = house_margin
+        except (TypeError, ValueError):
+            pass
+
+        climate_ids = _as_entity_list(self.config.get(CONF_CLIMATE_ENTITY))
+        climates: list[Any] = []
+        current_temps: list[float] = []
+        targets: list[float] = []
+        heating_any = False
+        for cid in climate_ids:
+            state = self.hass.states.get(cid)
+            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                continue
+            climates.append(state)
+            ct = _attr_float(state, "current_temperature")
+            if ct is not None:
+                current_temps.append(ct)
+            tv = _attr_float(state, "temperature")
+            if tv is not None:
+                targets.append(tv)
+            if state.attributes.get("hvac_action") == "heating":
+                heating_any = True
+        if not climates:
+            raise UpdateFailed(
+                f"Keine Klima-Entity verfuegbar fuer {self.room_name}: {climate_ids}"
+            )
+
+        temp: float | None = None
+        source = "climate"
+        stale = False
+        ref_age_min: float | None = None
+        max_age_min = int(self.config.get(CONF_SENSOR_MAX_AGE, DEFAULT_SENSOR_MAX_AGE_MIN) or DEFAULT_SENSOR_MAX_AGE_MIN)
+        offset = float(self.config.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET) or 0.0)
+        sensor_id = self.config.get(CONF_TEMP_SENSOR)
+        sensor_state = self.hass.states.get(sensor_id) if sensor_id else None
+        sensor_value = _state_float(self.hass, sensor_id) if sensor_id else None
+        age = _state_age_seconds(sensor_state) if sensor_state is not None else None
+        if age is not None:
+            ref_age_min = round(age / 60.0, 1)
+
+        if self.config.get(CONF_SENSOR_BIAS):
+            # Slow reference sensor: use fast TRV signal and apply an EWMA bias.
+            if not current_temps:
+                raise UpdateFailed(f"Keine gueltige TRV-Temperatur fuer {self.room_name}")
+            base = sum(current_temps) / len(current_temps) + offset
+            if sensor_id and sensor_value is not None and sensor_state is not None:
+                updated = getattr(sensor_state, "last_updated", None)
+                ref_ts = updated.timestamp() if updated is not None else 0.0
+                self.model.update_bias(ref_ts, sensor_value, base)
+                if age is not None and age > max(6 * 3600, max_age_min * 60):
+                    stale = True
+            temp = base + self.model.bias_offset
+            source = "climate+bias" if self.model.bias_n else "climate"
+        else:
+            if sensor_id:
+                if sensor_value is not None and (age is None or age <= max_age_min * 60):
+                    temp = sensor_value
+                    source = "sensor"
+                elif sensor_value is not None:
+                    stale = True
+            if temp is None and current_temps:
+                temp = sum(current_temps) / len(current_temps)
+                source = "climate"
+            if temp is None:
+                raise UpdateFailed(f"Keine gueltige Temperatur fuer {self.room_name}")
+            temp += offset
+
+        outdoor = _state_float(self.hass, house.get(CONF_OUTDOOR_SENSOR))
+
+        target = _state_float(self.hass, self.config.get(CONF_TARGET_ENTITY))
+        if target is None and targets:
+            target = round(sum(targets) / len(targets), 2)
+
+        eco_target = _state_float(self.hass, self.config.get(CONF_ECO_ENTITY))
+        if eco_target is None and target is not None:
+            eco_target = max(7.0, target - 2.0)
+
+        valve_values = [
+            value
+            for vid in _as_entity_list(self.config.get(CONF_VALVE_ENTITY))
+            if (value := _state_float(self.hass, vid)) is not None
+        ]
+        valve = max(valve_values) if valve_values else None
+        heating = heating_any or (
+            valve is not None
+            and valve >= 5
+            and target is not None
+            and temp < target + 0.2
+        )
+
+        analysis = self.model.update(
+            now=dt_util.utcnow().timestamp(),
+            temp=temp,
+            target=target,
+            eco_target=eco_target,
+            heating=heating,
+            valve_position=valve,
+            outdoor=outdoor,
+        )
+        analysis.update(
+            {
+                "available": True,
+                "temperature_source": source,
+                "sensor_stale": stale,
+                "reference_age_min": ref_age_min,
+                "sensor_bias_mode": bool(self.config.get(CONF_SENSOR_BIAS)),
+                "climate_count": len(climates),
+                "heating_flag": heating,
+                "valve_position": valve,
+                "last_update": dt_util.utcnow().timestamp(),
+            }
+        )
+        self._store.async_delay_save(self.model.to_dict, 30)
+        return analysis

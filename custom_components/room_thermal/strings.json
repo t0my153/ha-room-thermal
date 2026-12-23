@@ -1,0 +1,148 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Raum-Thermik einrichten",
+        "description": "Zuerst die Haus-Einstellungen einmal anlegen, danach beliebig viele Raeume hinzufuegen. Die Integration schreibt in dieser Version keine Heizungs-Entitaeten.",
+        "menu_options": {
+          "house": "Haus / Aussentemperatur",
+          "room": "Raum hinzufuegen"
+        }
+      },
+      "house": {
+        "title": "Haus-Einstellungen",
+        "description": "Gemeinsame Einstellungen fuer alle Raeume.",
+        "data": {
+          "outdoor_sensor": "Aussentemperatur-Sensor",
+          "safety_margin_min": "Sicherheitszuschlag Vorlaufzeit (Minuten)"
+        }
+      },
+      "room": {
+        "title": "Raum hinzufuegen",
+        "description": "Klima-Entity ist Pflicht. Raumfuehler und Lernziel-Helfer sind optional; ohne Raumfuehler wird der TRV-Fuehler genutzt.",
+        "data": {
+          "room_name": "Raumname",
+          "climate_entity": "Klima-Entitaeten (TRVs, mehrere moeglich)",
+          "temp_sensor": "Raumtemperatur-Sensor (optional)",
+          "target_entity": "Zieltemperatur-Helfer (optional)",
+          "eco_entity": "Absenkziel-Helfer (optional)",
+          "valve_entity": "Ventilpositions-Sensoren (optional, mehrere moeglich)",
+          "temp_offset": "Temperatur-Offset (K)",
+          "sensor_bias_mode": "Nur Mittelwert-Korrektur (langsame Sensoren, z. B. langsam meldende Raumfuehler)",
+          "sensor_max_age_min": "Max. Alter Raumfuehler fuer Direktnutzung (Minuten)",
+          "backfill_days": "Historische Daten beim ersten Einrichten einlesen (Tage; 0 = aus)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Dieser Eintrag existiert bereits."
+    },
+    "error": {
+      "name_required": "Bitte einen Raumnamen angeben."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Raum-Thermik bearbeiten",
+        "data": {
+          "outdoor_sensor": "Aussentemperatur-Sensor",
+          "safety_margin_min": "Sicherheitszuschlag Vorlaufzeit (Minuten)",
+          "climate_entity": "Klima-Entitaeten (TRVs, mehrere moeglich)",
+          "temp_sensor": "Raumtemperatur-Sensor (optional)",
+          "target_entity": "Zieltemperatur-Helfer (optional)",
+          "eco_entity": "Absenkziel-Helfer (optional)",
+          "valve_entity": "Ventilpositions-Sensoren (optional, mehrere moeglich)",
+          "temp_offset": "Temperatur-Offset (K)",
+          "sensor_bias_mode": "Nur Mittelwert-Korrektur (langsame Sensoren, z. B. langsam meldende Raumfuehler)",
+          "sensor_max_age_min": "Max. Alter Raumfuehler fuer Direktnutzung (Minuten)",
+          "backfill_days": "Historische Daten beim ersten Einrichten einlesen (Tage; 0 = aus)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "phase": {
+        "name": "Status",
+        "state": {
+          "heating": "Heizt",
+          "cooling": "Kuehlt",
+          "holding": "Haelt",
+          "unknown": "Unbekannt"
+        }
+      },
+      "temp": {
+        "name": "Raumtemperatur"
+      },
+      "heat_rate": {
+        "name": "Aufheizrate"
+      },
+      "cool_rate": {
+        "name": "Abkuehlrate"
+      },
+      "tau_h": {
+        "name": "Zeitkonstante Abkuehlung"
+      },
+      "remaining_to_target": {
+        "name": "Restzeit bis Ziel"
+      },
+      "lead_time": {
+        "name": "Vorlaufzeit"
+      },
+      "cool_time_to_eco": {
+        "name": "Abkuehlzeit bis Absenkziel"
+      },
+      "last_warmup": {
+        "name": "Letzte Aufwaermdauer"
+      },
+      "last_cooldown": {
+        "name": "Letzte Abkuehldauer je 1 K"
+      },
+      "confidence": {
+        "name": "Lernvertrauen"
+      },
+      "bias_offset": {
+        "name": "Fuehler-Korrektur (Mittelwert)"
+      }
+    }
+  },
+  "services": {
+    "reset_learning": {
+      "name": "Lernwerte zuruecksetzen",
+      "description": "Loescht die gelernten Raten/Zeitkonstanten eines Raums oder aller Raeume.",
+      "fields": {
+        "room": {
+          "name": "Raum",
+          "description": "Optional: Raumname; leer = alle Raeume."
+        },
+        "entry_id": {
+          "name": "Eintrags-ID",
+          "description": "Optional: Config-Entry-ID; leer = alle Raeume."
+        }
+      }
+    },
+    "backfill_history": {
+      "name": "Historie nachladen",
+      "description": "Liest vorhandene Recorder-Historie ein und lernt nur Abschnitte mit vollstaendigen Referenzdaten.",
+      "fields": {
+        "room": {
+          "name": "Raum",
+          "description": "Optional: Raumname; leer = alle Raeume."
+        },
+        "entry_id": {
+          "name": "Eintrags-ID",
+          "description": "Optional: Config-Entry-ID."
+        },
+        "days": {
+          "name": "Tage",
+          "description": "Optional: Rueckblick in Tagen (Standard aus Raumkonfiguration)."
+        },
+        "reset": {
+          "name": "Lernen zuruecksetzen",
+          "description": "Vor dem Nachladen alle gelernten Werte loeschen."
+        }
+      }
+    }
+  }
+}
