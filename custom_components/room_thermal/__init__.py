@@ -22,11 +22,14 @@ from .const import (
 )
 from .coordinator import RoomThermalCoordinator, get_house_config
 
-PLATFORMS = ["sensor"]
+PLATFORMS = ["sensor", "climate", "number", "switch"]
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_RESET_LEARNING = "reset_learning"
 SERVICE_BACKFILL_HISTORY = "backfill_history"
+SERVICE_BOOST_START = "boost_start"
+SERVICE_BOOST_ADJUST = "boost_adjust"
+SERVICE_BOOST_CANCEL = "boost_cancel"
 RESET_SCHEMA = vol.Schema(
     {
         vol.Optional("entry_id"): cv.string,
@@ -54,6 +57,26 @@ BACKFILL_SCHEMA = vol.Schema(
         vol.Optional("reset", default=False): cv.boolean,
     }
 )
+BOOST_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+        vol.Optional("room"): cv.string,
+        vol.Optional("minutes", default=120): vol.All(vol.Coerce(float), vol.Range(min=-480, max=480)),
+    }
+)
+
+
+def _matching_coordinators(hass: HomeAssistant, call: ServiceCall) -> list[RoomThermalCoordinator]:
+    entry_id = call.data.get("entry_id")
+    room = call.data.get("room")
+    out: list[RoomThermalCoordinator] = []
+    for eid, coordinator in hass.data.get(DOMAIN, {}).items():
+        if entry_id and eid != entry_id:
+            continue
+        if room and coordinator.room_name.casefold() != str(room).casefold():
+            continue
+        out.append(coordinator)
+    return out
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -94,6 +117,22 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(
         DOMAIN, SERVICE_BACKFILL_HISTORY, _async_backfill_history, schema=BACKFILL_SCHEMA
     )
+
+    async def _async_boost_start(call: ServiceCall) -> None:
+        for coordinator in _matching_coordinators(hass, call):
+            await coordinator.async_boost_start(float(call.data.get("minutes", 120)))
+
+    async def _async_boost_adjust(call: ServiceCall) -> None:
+        for coordinator in _matching_coordinators(hass, call):
+            await coordinator.async_boost_adjust(float(call.data.get("minutes", 60)))
+
+    async def _async_boost_cancel(call: ServiceCall) -> None:
+        for coordinator in _matching_coordinators(hass, call):
+            await coordinator.async_boost_cancel()
+
+    hass.services.async_register(DOMAIN, SERVICE_BOOST_START, _async_boost_start, schema=BOOST_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_BOOST_ADJUST, _async_boost_adjust, schema=BOOST_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_BOOST_CANCEL, _async_boost_cancel, schema=BOOST_SCHEMA)
     return True
 
 

@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 BINS = ("cold", "mild", "cool", "warm")
 ALPHA = 0.2
 RATE_UPDATE_INTERVAL = 900  # s, avoid re-feeding overlapping windows too often
+CYCLE_SAMPLES_PER_DAY = 288  # 5-minute samples in one local calendar day
+CYCLE_MIN_SAMPLES = 231  # >= 80 % of 288
+CYCLE_MIN_QUALIFIED = 3
+CYCLE_MIN_OUTDOOR_BINS = 2
+MAX_CYCLES = 365
 
 
 def outdoor_bin(outdoor: float | None) -> str | None:
@@ -26,6 +32,11 @@ def outdoor_bin(outdoor: float | None) -> str | None:
     if outdoor < 10:
         return "cool"
     return "warm"
+
+
+def _default_cycle_key(now: float) -> str:
+    """Fallback cycle key (UTC date) for callers that do not pass a local date."""
+    return datetime.fromtimestamp(float(now), tz=timezone.utc).date().isoformat()
 
 
 @dataclass
@@ -66,6 +77,42 @@ class Stats:
             tau_h=_opt_float(data.get("tau_h")),
             tau_n=int(data.get("tau_n") or 0),
             tau_r2=_opt_float(data.get("tau_r2")),
+        )
+
+
+@dataclass
+class CycleStats:
+    """Accepted learning coverage for one local calendar day ("cycle")."""
+
+    accepted: int = 0
+    outdoor_sum: float = 0.0
+    outdoor_n: int = 0
+
+    @property
+    def mean_outdoor(self) -> float | None:
+        if self.outdoor_n <= 0:
+            return None
+        return self.outdoor_sum / self.outdoor_n
+
+    @property
+    def qualified(self) -> bool:
+        """A cycle counts only with >= 80 % coverage and at least one outdoor sample."""
+        return self.accepted >= CYCLE_MIN_SAMPLES and self.outdoor_n >= 1
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "accepted": self.accepted,
+            "outdoor_sum": round(self.outdoor_sum, 4),
+            "outdoor_n": self.outdoor_n,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "CycleStats":
+        data = data or {}
+        return cls(
+            accepted=int(data.get("accepted") or 0),
+            outdoor_sum=_opt_float(data.get("outdoor_sum")) or 0.0,
+            outdoor_n=int(data.get("outdoor_n") or 0),
         )
 
 
@@ -137,6 +184,7 @@ class RoomModel:
         self.max_lead_min = float(max_lead_min)
         self.stats = Stats()
         self.bins: dict[str, Stats] = {b: Stats() for b in BINS}
+        self.cycles: dict[str, CycleStats] = {}
         self.samples: list[list[float]] = []  # [timestamp, temperature]
         self.last_heat_update: float = 0.0
         self.last_cool_update: float = 0.0
@@ -164,6 +212,7 @@ class RoomModel:
             "max_lead_min": self.max_lead_min,
             "stats": self.stats.to_dict(),
             "bins": {k: v.to_dict() for k, v in self.bins.items()},
+            "cycles": {k: v.to_dict() for k, v in self.cycles.items()},
             "samples": self.samples[-60:],
             "last_heat_update": self.last_heat_update,
             "last_cool_update": self.last_cool_update,
@@ -215,6 +264,11 @@ class RoomModel:
         model.stats = Stats.from_dict(data.get("stats"))
         raw_bins = data.get("bins") or {}
         model.bins = {b: Stats.from_dict(raw_bins.get(b)) for b in BINS}
+        raw_cycles = data.get("cycles") or {}
+        if isinstance(raw_cycles, dict):
+            for key, raw in raw_cycles.items():
+                if isinstance(key, str) and isinstance(raw, dict):
+                    model.cycles[key] = CycleStats.from_dict(raw)
         model.samples = []
         for row in data.get("samples") or []:
             try:
@@ -267,8 +321,15 @@ class RoomModel:
         self.last_ref_value = ref_value
         return True
 
+    def _prune_cycles(self) -> None:
+        """Keep only the most recent MAX_CYCLES calendar days."""
+        if len(self.cycles) <= MAX_CYCLES:
+            return
+        for key in sorted(self.cycles)[: len(self.cycles) - MAX_CYCLES]:
+            self.cycles.pop(key, None)
+
     def break_continuity(self) -> None:
-        """Break slope/event continuity, keeping learned statistics."""
+        """Break slope/event continuity, keeping learned statistics and cycles."""
         self.samples = []
         self.warmup_active = None
         self._warmup_off_since = None
@@ -305,9 +366,20 @@ class RoomModel:
         heating: bool,
         valve_position: float | None,
         outdoor: float | None,
+        cycle_key: str | None = None,
     ) -> dict[str, Any]:
         if temp is not None:
             self.add_sample(now, temp)
+            key = cycle_key or _default_cycle_key(now)
+            cycle = self.cycles.get(key)
+            if cycle is None:
+                cycle = CycleStats()
+                self.cycles[key] = cycle
+                self._prune_cycles()
+            cycle.accepted += 1
+            if outdoor is not None:
+                cycle.outdoor_sum += float(outdoor)
+                cycle.outdoor_n += 1
 
         window = [row for row in self.samples if now - row[0] <= self.window_min * 60]
         slope_kph: float | None = None
@@ -451,7 +523,24 @@ class RoomModel:
                 cool_time_min = round(candidates[0], 1)
 
         n_total = self.stats.heat_n + self.stats.cool_n + self.stats.tau_n
-        confidence = round(min(1.0, n_total / 24.0), 2)
+        cycles_total = len(self.cycles)
+        cycles_qualified = 0
+        coverage_sum = 0.0
+        qualified_bins: set[str] = set()
+        for cycle in self.cycles.values():
+            coverage_sum += min(1.0, cycle.accepted / CYCLE_SAMPLES_PER_DAY)
+            if cycle.qualified:
+                cycles_qualified += 1
+                b = outdoor_bin(cycle.mean_outdoor)
+                if b is not None:
+                    qualified_bins.add(b)
+        cycles_avg_coverage = (
+            round(coverage_sum / cycles_total, 3) if cycles_total else 0.0
+        )
+        sample_factor = min(1.0, n_total / 24.0)
+        cycle_factor = min(1.0, cycles_qualified / CYCLE_MIN_QUALIFIED)
+        bin_factor = min(1.0, len(qualified_bins) / CYCLE_MIN_OUTDOOR_BINS)
+        confidence = round(min(sample_factor, cycle_factor, bin_factor), 2)
 
         analysis = {
             "phase": phase,
@@ -476,6 +565,10 @@ class RoomModel:
             "last_cooldown_min": self.last_cooldown_min,
             "cooldown_min_ema": self.cooldown_min_ema,
             "confidence": confidence,
+            "cycles_qualified": cycles_qualified,
+            "cycles_total": cycles_total,
+            "cycles_avg_coverage": cycles_avg_coverage,
+            "cycle_outdoor_bins": sorted(qualified_bins),
             "samples": len(self.samples),
             "bias_offset": self.bias_offset if self.bias_n else None,
             "bias_n": self.bias_n,

@@ -40,3 +40,57 @@ backfill_history:
       description: Vor dem Nachladen alle gelernten Werte loeschen.
       selector:
         boolean:
+
+boost_start:
+  name: Boost starten
+  description: Startet einen zeitlich begrenzten Komfort-Boost (nur Schattenmodus in v0.5.0).
+  fields:
+    room:
+      name: Raum
+      selector:
+        text:
+    entry_id:
+      name: Eintrags-ID
+      selector:
+        text:
+    minutes:
+      name: Minuten
+      selector:
+        number:
+          min: 1
+          max: 480
+          unit_of_measurement: min
+
+boost_adjust:
+  name: Boost verlaengern oder verkuerzen
+  description: Addiert oder subtrahiert Minuten auf den laufenden Boost.
+  fields:
+    room:
+      name: Raum
+      selector:
+        text:
+    entry_id:
+      name: Eintrags-ID
+      selector:
+        text:
+    minutes:
+      name: Minuten
+      description: Positive oder negative Minuten.
+      selector:
+        number:
+          min: -480
+          max: 480
+          unit_of_measurement: min
+
+boost_cancel:
+  name: Boost beenden
+  description: Beendet den Boost sofort.
+  fields:
+    room:
+      name: Raum
+      selector:
+        text:
+    entry_id:
+      name: Eintrags-ID
+      selector:
+        text:

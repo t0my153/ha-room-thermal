@@ -5,7 +5,7 @@ import asyncio
 import logging
 import math
 from bisect import bisect_right
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -39,6 +39,11 @@ from .const import (
     DEFAULT_MAX_LEAD_MIN,
     DEFAULT_SENSOR_MAX_AGE_MIN,
     DEFAULT_TEMP_OFFSET,
+    DEFAULT_COMFORT_TEMP,
+    DEFAULT_ECO_TEMP,
+    BOOST_TARGET,
+    BOOST_DEFAULT_MIN,
+    SCHEDULE_BOUNDARIES,
     DOMAIN,
     STORAGE_VERSION,
     UPDATE_INTERVAL_SECONDS,
@@ -98,6 +103,29 @@ def _attr_float(state: Any, key: str) -> float | None:
         return None
 
 
+def _local_cycle_key(ts: float) -> str:
+    """Return the local calendar-day key for a UTC epoch timestamp."""
+    utc_dt = datetime.fromtimestamp(float(ts), tz=timezone.utc)
+    return dt_util.as_local(utc_dt).date().isoformat()
+
+
+def _next_boundary_ts(ts: float) -> float:
+    """Return the next local schedule boundary after ts."""
+    local = dt_util.as_local(datetime.fromtimestamp(float(ts), tz=timezone.utc))
+    minutes = local.hour * 60 + local.minute
+    target = None
+    for boundary in SCHEDULE_BOUNDARIES:
+        if boundary > minutes:
+            target = boundary
+            break
+    day_shift = 0
+    if target is None:
+        target = SCHEDULE_BOUNDARIES[0]
+        day_shift = 1
+    boundary_dt = local.replace(hour=target // 60, minute=target % 60, second=0, microsecond=0) + timedelta(days=day_shift)
+    return boundary_dt.timestamp()
+
+
 class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Polls one room, feeds the pure-Python RoomModel and learns continuously."""
 
@@ -119,12 +147,36 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._backfill_lock = asyncio.Lock()
         self._store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self._setpoint_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.setpoints")
+        self._setpoints: dict[str, Any] = {}
         super().__init__(
             hass,
             _LOGGER,
             name=f"{DOMAIN} {self.room_name}",
             update_interval=timedelta(seconds=UPDATE_INTERVAL_SECONDS),
         )
+        self._setpoints = self._default_setpoints()
+
+    def _default_setpoints(self) -> dict[str, Any]:
+        comfort = DEFAULT_COMFORT_TEMP
+        eco = DEFAULT_ECO_TEMP
+        eco_id = self.config.get(CONF_ECO_ENTITY)
+        ev = _state_float(self.hass, eco_id) if eco_id else None
+        if ev is not None:
+            eco = ev
+        if eco_id:
+            comfort_id = str(eco_id).replace("_eco_temperature", "_comfort_temperature")
+            cv = _state_float(self.hass, comfort_id) if comfort_id != eco_id else None
+            if cv is not None:
+                comfort = cv
+        return {
+            "comfort_temp": round(float(comfort), 1),
+            "eco_temp": round(float(eco), 1),
+            "override_mode": None,
+            "override_until": None,
+            "boost_until": None,
+            "last_house_mode": None,
+        }
 
     async def async_load(self) -> None:
         """Load persisted learning data; tolerate missing/corrupt data."""
@@ -142,6 +194,68 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 safety_margin_min=self.safety_margin_min,
                 max_lead_min=self.max_lead_min,
             )
+        try:
+            stored_points = await self._setpoint_store.async_load()
+            if isinstance(stored_points, dict):
+                self._setpoints.update(stored_points)
+            else:
+                await self._setpoint_store.async_save(self._setpoints)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Gespeicherte Sollwerte fuer %s konnten nicht geladen werden", self.room_name)
+
+    def _save_setpoints(self) -> None:
+        self._setpoint_store.async_delay_save(lambda: dict(self._setpoints), 5)
+
+    async def async_set_comfort(self, value: float) -> None:
+        self._setpoints["comfort_temp"] = round(max(5.0, min(30.0, float(value))), 1)
+        self._save_setpoints()
+        await self.async_request_refresh()
+
+    async def async_set_eco(self, value: float) -> None:
+        self._setpoints["eco_temp"] = round(max(5.0, min(30.0, float(value))), 1)
+        self._save_setpoints()
+        await self.async_request_refresh()
+
+    async def async_set_override(self, mode: str | None) -> None:
+        if mode not in ("comfort", "eco"):
+            mode = None
+        self._setpoints["override_mode"] = mode
+        self._setpoints["override_until"] = (
+            _next_boundary_ts(dt_util.utcnow().timestamp()) if mode else None
+        )
+        self._save_setpoints()
+        await self.async_request_refresh()
+
+    async def async_set_active_temperature(self, value: float) -> None:
+        effective = (self.data or {}).get("effective_mode")
+        if effective == "eco":
+            await self.async_set_eco(value)
+        else:
+            await self.async_set_comfort(value)
+
+    async def async_boost_start(self, minutes: float = BOOST_DEFAULT_MIN) -> None:
+        now = dt_util.utcnow().timestamp()
+        current = self._setpoints.get("boost_until") or now
+        self._setpoints["boost_until"] = max(now, float(current)) + float(minutes) * 60.0
+        self._save_setpoints()
+        await self.async_request_refresh()
+
+    async def async_boost_adjust(self, minutes: float) -> None:
+        now = dt_util.utcnow().timestamp()
+        current = self._setpoints.get("boost_until")
+        if not current or float(current) <= now:
+            if float(minutes) > 0:
+                await self.async_boost_start(minutes)
+            return
+        new_until = float(current) + float(minutes) * 60.0
+        self._setpoints["boost_until"] = new_until if new_until > now else None
+        self._save_setpoints()
+        await self.async_request_refresh()
+
+    async def async_boost_cancel(self) -> None:
+        self._setpoints["boost_until"] = None
+        self._save_setpoints()
+        await self.async_request_refresh()
 
     async def async_backfill_history(self, days: float | None = None, reset: bool = False) -> int:
         """Replay historical InfluxDB data, skipping incomplete reference segments."""
@@ -414,6 +528,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 heating=heating,
                 valve_position=valve,
                 outdoor=outdoor_val,
+                cycle_key=_local_cycle_key(float(t)),
             )
             last_ok = t
             accepted += 1
@@ -534,9 +649,10 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if eco_target is None and target is not None:
             eco_target = max(7.0, target - 2.0)
 
+        valve_ids = _as_entity_list(self.config.get(CONF_VALVE_ENTITY))
         valve_values = [
             value
-            for vid in _as_entity_list(self.config.get(CONF_VALVE_ENTITY))
+            for vid in valve_ids
             if (value := _state_float(self.hass, vid)) is not None
         ]
         valve = max(valve_values) if valve_values else None
@@ -547,14 +663,16 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and temp < target + 0.2
         )
 
+        now_ts = dt_util.utcnow().timestamp()
         analysis = self.model.update(
-            now=dt_util.utcnow().timestamp(),
+            now=now_ts,
             temp=temp,
             target=target,
             eco_target=eco_target,
             heating=heating,
             valve_position=valve,
             outdoor=outdoor,
+            cycle_key=_local_cycle_key(now_ts),
         )
         analysis.update(
             {
@@ -567,6 +685,95 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "heating_flag": heating,
                 "valve_position": valve,
                 "last_update": dt_util.utcnow().timestamp(),
+            }
+        )
+        # v0.5.0 shadow control/UI state: never writes to climate entities.
+        mode_state = self.hass.states.get("input_select.haus_modus")
+        house_mode = mode_state.state if mode_state is not None and mode_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE) else "zuhause"
+        dirty = False
+        if self._setpoints.get("last_house_mode") != house_mode:
+            if self._setpoints.get("last_house_mode") is not None and self._setpoints.get("override_mode"):
+                self._setpoints["override_mode"] = None
+                self._setpoints["override_until"] = None
+            self._setpoints["last_house_mode"] = house_mode
+            dirty = True
+        if self._setpoints.get("override_until") and now_ts >= float(self._setpoints["override_until"]):
+            self._setpoints["override_mode"] = None
+            self._setpoints["override_until"] = None
+            dirty = True
+        boost_until = self._setpoints.get("boost_until")
+        boost_active = bool(boost_until and now_ts < float(boost_until))
+        if boost_until and not boost_active:
+            self._setpoints["boost_until"] = None
+            boost_until = None
+            dirty = True
+        comfort_temp = float(self._setpoints.get("comfort_temp", DEFAULT_COMFORT_TEMP))
+        eco_temp = float(self._setpoints.get("eco_temp", DEFAULT_ECO_TEMP))
+        override_mode = self._setpoints.get("override_mode")
+        if boost_active:
+            effective_mode = "boost"
+            shadow_target = BOOST_TARGET
+        elif override_mode in ("comfort", "eco"):
+            effective_mode = override_mode
+            shadow_target = comfort_temp if override_mode == "comfort" else eco_temp
+        elif house_mode == "urlaub":
+            effective_mode = "urlaub"
+            shadow_target = 7.0
+        elif house_mode == "zuhause":
+            effective_mode = "comfort"
+            shadow_target = comfort_temp
+        else:
+            effective_mode = "eco"
+            shadow_target = eco_temp
+
+        red = False
+        yellow = False
+        reasons: list[str] = []
+        if sensor_id:
+            sensor_missing = sensor_state is None or sensor_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN) or sensor_value is None
+            sensor_old = age is not None and age > ((max(6 * 3600, max_age_min * 60)) if self.config.get(CONF_SENSOR_BIAS) else (max_age_min * 60))
+            if sensor_missing:
+                red = True
+                reasons.append("room_sensor_unavailable")
+            elif sensor_old:
+                red = True
+                reasons.append("room_sensor_stale")
+        if stale and not red:
+            yellow = True
+            reasons.append("sensor_flag_stale")
+        if len(climates) < len(climate_ids):
+            yellow = True
+            reasons.append("climate_unavailable")
+        for vid in valve_ids:
+            vstate = self.hass.states.get(vid)
+            if vstate is None or vstate.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                yellow = True
+                reasons.append("valve_sensor_unavailable")
+                break
+        outdoor_id = house.get(CONF_OUTDOOR_SENSOR)
+        if outdoor_id:
+            ostate = self.hass.states.get(outdoor_id)
+            if ostate is None or ostate.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                yellow = True
+                reasons.append("outdoor_sensor_unavailable")
+        health = "red" if red else ("yellow" if yellow else "green")
+        if dirty:
+            self._save_setpoints()
+        analysis.update(
+            {
+                "comfort_temp": round(comfort_temp, 1),
+                "eco_temp": round(eco_temp, 1),
+                "effective_mode": effective_mode,
+                "shadow_target": round(float(shadow_target), 1),
+                "override_mode": override_mode,
+                "override_until": self._setpoints.get("override_until"),
+                "boost_active": boost_active,
+                "boost_until": boost_until,
+                "boost_remaining_min": round(max(0.0, (float(boost_until) - now_ts) / 60.0), 0) if boost_active else 0.0,
+                "health": health,
+                "health_reasons": reasons,
+                "control_active": False,
+                "shadow_mode": True,
             }
         )
         self._store.async_delay_save(self.model.to_dict, 30)

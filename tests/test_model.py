@@ -2,6 +2,7 @@
 import math
 import os
 import sys
+from datetime import date, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "custom_components", "room_thermal"))
 from model import RoomModel, outdoor_bin  # noqa: E402
@@ -240,6 +241,132 @@ def test_max_lead_cap():
     print("max lead cap ok:", last["remaining_to_target_min"], last["lead_time_min"])
 
 
+def _run_day(m, day_index, cycle_key, outdoor, samples=288):
+    """Feed one local-day cycle of 5-min samples with a steady heating ramp."""
+    day_start = 1_800_000_000.0 + day_index * 86400.0
+    analysis = None
+    for step in range(samples):
+        now = day_start + step * 300.0
+        temp = 17.0 + 0.02 * step
+        analysis = m.update(
+            now, temp, 50.0, 40.0, True, 100.0, outdoor, cycle_key=cycle_key
+        )
+    return analysis
+
+
+def test_confidence_three_cycles_two_bins():
+    m = RoomModel(safety_margin_min=10.0)
+    _run_day(m, 0, "2026-12-20", 2.0)
+    _run_day(m, 1, "2026-12-21", 2.0)
+    a = _run_day(m, 2, "2026-12-22", 12.0)
+    assert m.stats.heat_n + m.stats.cool_n + m.stats.tau_n >= 24
+    assert a["cycles_qualified"] == 3, a
+    assert a["cycles_total"] == 3, a
+    assert a["cycle_outdoor_bins"] == ["mild", "warm"], a
+    assert abs(a["cycles_avg_coverage"] - 1.0) < 1e-9, a
+    assert a["confidence"] == 1.0, a
+    print("confidence 3 cycles 2 bins ok:", a["confidence"], a["cycles_avg_coverage"])
+
+
+def test_confidence_three_cycles_one_bin():
+    m = RoomModel(safety_margin_min=10.0)
+    for i, key in enumerate(("2026-12-20", "2026-12-21", "2026-12-22")):
+        a = _run_day(m, i, key, 2.0)
+    assert a["cycles_qualified"] == 3, a
+    assert a["cycle_outdoor_bins"] == ["mild"], a
+    assert 0 < a["confidence"] < 1.0, a
+    assert a["confidence"] == 0.5, a
+    print("confidence 3 cycles 1 bin ok:", a["confidence"])
+
+
+def test_confidence_two_cycles_two_bins():
+    m = RoomModel(safety_margin_min=10.0)
+    _run_day(m, 0, "2026-12-20", 2.0)
+    a = _run_day(m, 1, "2026-12-21", 12.0)
+    assert a["cycles_qualified"] == 2, a
+    assert a["cycle_outdoor_bins"] == ["mild", "warm"], a
+    assert 0 < a["confidence"] < 1.0, a
+    assert a["confidence"] == round(2 / 3, 2), a
+    print("confidence 2 cycles 2 bins ok:", a["confidence"])
+
+
+def test_low_coverage_cycle_not_qualified():
+    m = RoomModel(safety_margin_min=10.0)
+    _run_day(m, 0, "2026-12-20", 2.0)
+    _run_day(m, 1, "2026-12-21", 2.0, samples=230)  # 230 < 231 = 80 %
+    a = _run_day(m, 2, "2026-12-22", 12.0)
+    assert m.cycles["2026-12-21"].accepted == 230
+    assert not m.cycles["2026-12-21"].qualified
+    assert a["cycles_total"] == 3, a
+    assert a["cycles_qualified"] == 2, a
+    assert a["confidence"] < 1.0, a
+
+    m_no_outdoor = RoomModel(safety_margin_min=10.0)
+    a2 = _run_day(m_no_outdoor, 0, "2026-12-20", None)
+    assert m_no_outdoor.cycles["2026-12-20"].accepted == 288
+    assert m_no_outdoor.cycles["2026-12-20"].outdoor_n == 0
+    assert not m_no_outdoor.cycles["2026-12-20"].qualified
+    assert a2["cycles_qualified"] == 0, a2
+    assert a2["confidence"] == 0.0, a2
+    print("low coverage ok:", m.cycles["2026-12-21"].accepted, a["confidence"])
+
+
+def test_cycle_persistence():
+    m = RoomModel(safety_margin_min=10.0)
+    _run_day(m, 0, "2026-12-20", 2.0)
+    _run_day(m, 1, "2026-12-21", 12.0)
+    data = m.to_dict()
+    m2 = RoomModel.from_dict(data)
+    assert set(m2.cycles) == {"2026-12-20", "2026-12-21"}
+    assert m2.cycles["2026-12-21"].accepted == 288
+    assert m2.cycles["2026-12-21"].outdoor_n == 288
+    assert abs(m2.cycles["2026-12-21"].mean_outdoor - 12.0) < 1e-6
+    a = m2.update(1_800_000_000.0, 20.0, 50.0, 40.0, True, 100.0, 12.0, cycle_key="2026-12-22")
+    assert a["cycles_total"] == 3, a
+    assert a["cycles_qualified"] == 2, a
+
+    legacy = {k: v for k, v in data.items() if k != "cycles"}
+    m3 = RoomModel.from_dict(legacy)
+    assert m3.cycles == {}
+    a3 = m3.update(1_800_000_000.0, 20.0, 50.0, 40.0, True, 100.0, 2.0)
+    assert a3["cycles_total"] == 1, a3
+    assert a3["cycles_qualified"] == 0, a3
+    assert a3["confidence"] == 0.0, a3
+    print("cycle persistence ok:", len(m2.cycles), a3["confidence"])
+
+
+def test_reset_clears_cycles():
+    m = RoomModel(safety_margin_min=10.0)
+    _run_day(m, 0, "2026-12-20", 2.0)
+    _run_day(m, 1, "2026-12-21", 2.0)
+    _run_day(m, 2, "2026-12-22", 12.0)
+    assert len(m.cycles) == 3
+    m.break_continuity()
+    assert len(m.cycles) == 3
+    assert m.cycles["2026-12-22"].accepted == 288
+    m.reset_learning()
+    assert m.cycles == {}
+    a = m.update(1_800_000_000.0, 20.0, 50.0, 40.0, True, 100.0, 2.0, cycle_key="2026-12-23")
+    assert a["cycles_total"] == 1, a
+    assert a["cycles_qualified"] == 0, a
+    assert a["confidence"] == 0.0, a
+    print("reset cycles ok:", a["cycles_total"], a["confidence"])
+
+
+def test_cycle_pruning():
+    m = RoomModel()
+    base = 1_800_000_000.0
+    start = date(2025, 1, 1)
+    for i in range(400):
+        key = (start + timedelta(days=i)).isoformat()
+        m.update(base + i * 86400.0, 20.0, 50.0, 40.0, False, 0.0, 5.0, cycle_key=key)
+    assert len(m.cycles) == 365, len(m.cycles)
+    assert (start + timedelta(days=399)).isoformat() in m.cycles
+    assert (start + timedelta(days=35)).isoformat() in m.cycles
+    assert (start + timedelta(days=34)).isoformat() not in m.cycles
+    print("cycle pruning ok:", len(m.cycles))
+
+
 if __name__ == "__main__":
     test_heating()
     test_cooling()
@@ -251,4 +378,11 @@ if __name__ == "__main__":
     test_passive_warming_not_learned()
     test_active_heating_learned_and_warmup()
     test_max_lead_cap()
+    test_confidence_three_cycles_two_bins()
+    test_confidence_three_cycles_one_bin()
+    test_confidence_two_cycles_two_bins()
+    test_low_coverage_cycle_not_qualified()
+    test_cycle_persistence()
+    test_reset_clears_cycles()
+    test_cycle_pruning()
     print("ALL TESTS PASSED")

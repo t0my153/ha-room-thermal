@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "room_thermal"
 NAME = "Raum-Thermik"
-VERSION = "0.4.2"
+VERSION = "0.5.0"
 
 CONF_KIND = "kind"
 CONF_KIND_HOUSE = "house"
@@ -37,3 +37,12 @@ UPDATE_INTERVAL_SECONDS = 300
 SENSOR_STALE_SECONDS = 900
 
 STORAGE_VERSION = 1
+
+# v0.5.0 shadow-control/UI defaults (no actuator writes in this version)
+DEFAULT_COMFORT_TEMP = 20.0
+DEFAULT_ECO_TEMP = 17.0
+BOOST_TARGET = 21.0
+BOOST_DEFAULT_MIN = 120
+# Local schedule boundaries (minutes after midnight): 05:30, 07:30, 15:30, 22:30
+SCHEDULE_BOUNDARIES = (330, 450, 930, 1350)
+CONTROL_SHADOW_ONLY = True

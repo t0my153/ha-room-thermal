@@ -21,6 +21,13 @@ from .coordinator import RoomThermalCoordinator
 
 SENSORS: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
+        key="health",
+        name="Sensorik",
+        device_class=SensorDeviceClass.ENUM,
+        options=["green", "yellow", "red"],
+        icon="mdi:traffic-light",
+    ),
+    SensorEntityDescription(
         key="phase",
         translation_key="phase",
         device_class=SensorDeviceClass.ENUM,
@@ -184,4 +191,16 @@ class RoomThermalSensor(CoordinatorEntity[RoomThermalCoordinator], SensorEntity)
             "bias_samples": data.get("bias_n"),
             "reference_temperature": data.get("reference_value"),
             "reference_age_min": data.get("reference_age_min"),
+            "cycles_qualified": data.get("cycles_qualified"),
+            "cycles_total": data.get("cycles_total"),
+            "cycles_avg_coverage": data.get("cycles_avg_coverage"),
+            "cycle_outdoor_bins": data.get("cycle_outdoor_bins"),
+            "health": data.get("health"),
+            "health_reasons": data.get("health_reasons"),
+            "effective_mode": data.get("effective_mode"),
+            "shadow_target": data.get("shadow_target"),
+            "control_active": data.get("control_active"),
+            "shadow_mode": data.get("shadow_mode"),
+            "boost_active": data.get("boost_active"),
+            "boost_remaining_min": data.get("boost_remaining_min"),
         }
