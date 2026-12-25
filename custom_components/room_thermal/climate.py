@@ -109,6 +109,7 @@ class RoomThermalClimate(CoordinatorEntity[RoomThermalCoordinator], ClimateEntit
             "override_until": d.get("override_until"),
             "boost_active": d.get("boost_active"),
             "boost_remaining_min": d.get("boost_remaining_min"),
+            "valve_position": d.get("valve_position"),
             "health": d.get("health"),
             "health_reasons": d.get("health_reasons"),
         }

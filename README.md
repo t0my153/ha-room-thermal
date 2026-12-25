@@ -31,6 +31,8 @@ Heizungsentitäten. Ab v0.6.0 kann die TRV-Steuerung pro Raum über den Switch
 - **Kindersicherung** (ab v0.7.1): schaltet die Child-Lock-Schalter der
   konfigurierten TRVs beim Setup ein und reagiert ereignisgesteuert, wenn ein
   Child Lock auf `off` wechselt – ohne Timer oder Polling
+- **Custom-UI-Karte** (ab v0.8.0): eigenes Thermostat-Widget ohne natives
+  Home-Assistant-Thermostat (IST, SOLL, Ventil %, ±1 °C, Boost-Restzeit)
 
 ## Sensoren je Raum
 
@@ -53,6 +55,32 @@ Beispiel mit Raumslug `room1`:
 
 Alle Sensoren führen Attribute mit Ziel, Absenkziel, Außentemperatur,
 Außentemperatur-Bin, Phase und Anzahl der Lernproben.
+
+## Custom-UI-Karte (v0.8.0)
+
+`lovelace/room_thermal_card.js` ist eine eigenständige Lovelace-Card ohne
+externe Abhängigkeiten. Sie ersetzt die nativen `thermostat`-Karten im
+Dashboard. Anzeige: IST, SOLL, Ventilstellung in %, Boost-Restzeit (wenn
+aktiv) und Buttons für ±1 °C.
+
+Ressource als Typ **JavaScript-Modul** registrieren (Dashboard-Ressourcen).
+Der Ressourcen-URL kann die Datei `/local/room_thermal_card.js` sein – oder der
+Inhalt wird inline gespeichert.
+
+Kartenbeispiel:
+
+```yaml
+- type: custom:room-thermal-card
+  entity: climate.bad_thermik
+  name: Bad
+  valve_entities:
+    - sensor.heizkorper_badezimmer_position
+```
+
+`valve_entities` ist optional (eine Entity oder Liste); fehlt sie, liest die
+Karte `valve_position` aus den Attributen der Klima-Entity. Ist beides nicht
+vorhanden, zeigt sie „–“. Ohne `step` beträgt der Schritt 1 °C. Die Boost-
+Restzeit erscheint zusätzlich im Raumblock; die Anzeige oben bleibt bestehen.
 
 ## Kindersicherung (v0.7.1)
 
