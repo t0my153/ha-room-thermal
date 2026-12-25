@@ -4,9 +4,10 @@ Home-Assistant-Custom-Integration, die pro Raum Aufwärm- und Abkühlverhalten
 lernt, laufend aktualisiert und als Sensoren/Variablen für Automationen
 bereitstellt.
 
-Die Integration arbeitet in dieser Version im **Shadow-Mode**: Sie liest
-Raumtemperatur, Sollwert und optional den Ventilstatus und schreibt selbst
-keine Heizungs-, Thermostat- oder Kessel-Entitäten.
+Standardmäßig arbeitet die Integration im **Shadow-Mode**: Sie liest
+Raumtemperatur, Sollwert und optional den Ventilstatus und schreibt keine
+Heizungsentitäten. Ab v0.6.0 kann die TRV-Steuerung pro Raum über den Switch
+**Steuerung** eingeschaltet werden (siehe Abschnitt „Steuerung (v0.6.0)“).
 
 ## Funktionen
 
@@ -23,6 +24,10 @@ keine Heizungs-, Thermostat- oder Kessel-Entitäten.
 - **Bias-Modus** für langsame Raumfühler (z. B. stündlich meldende Sensoren):
   schneller TRV-Wert liefert die Dynamik, langsamer Fühler korrigiert den
   Mittelwert
+- **Zeitplan und Vorheizen** (ab v0.6.0): Komfortfenster Werktag/Wochenende,
+  automatischer Vorlauf auf Basis der gelernten Aufheizrate
+- **Optionale TRV-Steuerung** (ab v0.6.0, Standard aus): schreibt Sollwerte
+  über ein konfigurierbares Skript; Kessel/Hausbedarf bleiben außen vor
 
 ## Sensoren je Raum
 
@@ -81,6 +86,9 @@ Außentemperatur-Bin, Phase und Anzahl der Lernproben.
    - **Bias-Modus** (für langsame Raumfühler)
    - Maximales Alter des Raumfühlers für Direktnutzung (Minuten)
    - Temperatur-Offset in K
+   - Komfortzeiten Werktag/Wochenende (HH:MM, Standard 00:00–24:00)
+   - Vorheizen aktiv (Standard an)
+   - Schreibskript (Standard `script.heizung_sollwert_setzen`)
 
 Ohne Raumfühler wird der Mittelwert von `current_temperature` der Klima-Entitäten genutzt. Bei mehreren TRVs in einem Raum (z. B. Raeume mit zwei Heizkoerpern) reicht ein Raum-Eintrag mit beiden Klima-Entitäten; ein gemeinsamer Raumfühler genügt. Im
 Direktmodus wird ein externer Fühler nur akzeptiert, wenn er jünger als das
@@ -97,9 +105,44 @@ weglassen = Absenkziel = Ziel − 2 K (mindestens 7 °C).
 - Es werden nur Abschnitte gelernt, in denen **alle** benoetigten Referenzdaten fuer denselben Zeitraum vorliegen: Raumtemperatur (max. Alter konfigurierbar), Zieltemperatur, Heizsignal/Ventil und Aussentemperatur. Luecken durch schlechten Empfang werden uebersprungen und brechen die Zeitreihe.
 - Manuell nachladen: Service `room_thermal.backfill_history` (optional Raum, Tage, `reset`).
 
+## Steuerung (v0.6.0)
+
+Die Integration kann pro Raum die OG-TRVs selbst steuern. Der Schreibweg ist
+bewusst schmal: pro Entity wird bei Bedarf `climate.set_hvac_mode: heat`
+(blockierend) und danach das konfigurierte Skript (Standard
+`script.heizung_sollwert_setzen` mit `entity` und `target`) aufgerufen.
+Kessel, Hausbedarf, EG/vTherm und der Haus-Modus bleiben bei den bestehenden
+Automationen.
+
+- **Schalter „Steuerung“** je Raum (Default aus). Ohne eingeschalteten Switch
+  verhält sich die Integration wie v0.5.1 (Shadow-Mode).
+- **Zielbildung**: Boost > manueller Komfort/Eco-Override > Urlaub (7 °C) >
+  Komfortfenster bei `input_select.haus_modus = zuhause` > sonst Eco.
+- **Zeitplan**: Komfortfenster Werktag und Wochenende (HH:MM, `24:00` als
+  Ende erlaubt, Start == Ende = ganzer Tag; Fenster über Mitternacht werden
+  unterstützt).
+- **Vorheizen**: außerhalb des Fensters, wenn das Lernvertrauen ≥ 50 % ist und
+  die Restzeit bis zum nächsten Fensterstart innerhalb der berechneten
+  Vorlaufzeit liegt (`preheat_lead` aus Aufheizrate, Diff zum Komfortziel,
+  Sicherheitszuschlag, gedeckelt durch `max_lead_min`). Dann gilt bereits das
+  Komfortziel.
+- **Health-Gate**: Bei Health `red` wird nicht geschrieben; gelb erlaubt
+  Schreiben. `control_blocked` nennt den Grund (z. B. `health_red`,
+  `write_script_missing`).
+- **Schreibregeln**: nur bei `off`, fehlendem Sollwert oder Abweichung
+  > 0,3 K; pro Entity mindestens 60 s Abstand; Ziel auf 7–25 °C begrenzt;
+  Fehler werden in `control_last_message` protokolliert.
+- **Service `room_thermal.set_schedule`**: setzt `weekday_start/end`,
+  `weekend_start/end`, `preheat_enabled` und `write_script` in den
+  Entry-Optionen; der Eintrag lädt danach neu.
+- **Attribute** der Klima-Entität: `control_active`, `shadow_mode`,
+  `control_target`, `comfort_window_active`, `preheat_active`,
+  `next_comfort_start_min`.
+
 ## Grenzen
 
-- Keine Steuerung, keine Schreibzugriffe auf Heizungsentitäten.
+- Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder
+  Kesselregelung noch Hausbedarf.
 - Keine Fenstererkennung; Temperatursprünge > 1,5 K in < 15 min werden
   verworfen.
 - Keine Wetterprognose; Außentemperatur-Bins statt Modell.
@@ -110,6 +153,7 @@ weglassen = Absenkziel = Ziel − 2 K (mindestens 7 °C).
 
 ```bash
 python3 tests/test_model.py
+python3 tests/test_control.py
 python3 -m py_compile custom_components/room_thermal/*.py
 ```
 
@@ -118,6 +162,7 @@ Projektstruktur:
 ```
 custom_components/room_thermal/   Integration
 tests/test_model.py               Offline-Tests des Lernmodells
+tests/test_control.py             Offline-Tests für Zeitplan/Vorheizen
 lovelace/room_thermal_view.yaml   Beispiel-Dashboard
 ```
 

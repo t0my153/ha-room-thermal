@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Raum-Thermik einrichten",
-        "description": "Zuerst die Haus-Einstellungen einmal anlegen, danach beliebig viele Raeume hinzufuegen. Die Integration schreibt in dieser Version keine Heizungs-Entitaeten.",
+        "description": "Zuerst die Haus-Einstellungen einmal anlegen, danach beliebig viele Raeume hinzufuegen. Die TRV-Steuerung ist pro Raum standardmaessig aus (Shadow-Mode).",
         "menu_options": {
           "house": "Haus / Aussentemperatur",
           "room": "Raum hinzufuegen"
@@ -35,7 +35,13 @@
           "max_lead_min": "Maximale Vorlaufzeit (Minuten)",
           "sensor_bias_mode": "Nur Mittelwert-Korrektur (langsame Sensoren, z. B. langsam meldende Raumfuehler)",
           "sensor_max_age_min": "Max. Alter Raumfuehler fuer Direktnutzung (Minuten)",
-          "backfill_days": "Historische Daten beim ersten Einrichten einlesen (Tage; 0 = aus)"
+          "backfill_days": "Historische Daten beim ersten Einrichten einlesen (Tage; 0 = aus)",
+          "schedule_weekday_start": "Komfortbeginn Werktag (HH:MM)",
+          "schedule_weekday_end": "Komfortende Werktag (HH:MM)",
+          "schedule_weekend_start": "Komfortbeginn Wochenende (HH:MM)",
+          "schedule_weekend_end": "Komfortende Wochenende (HH:MM)",
+          "preheat_enabled": "Vorheizen aktiv",
+          "write_script": "Schreibskript (optional)"
         }
       }
     },
@@ -45,7 +51,8 @@
     "error": {
       "name_required": "Bitte einen Raumnamen angeben.",
       "backfill_days_range": "Bitte 0 bis 180 Tage angeben.",
-      "max_lead_min_range": "Bitte 30 bis 1440 Minuten angeben."
+      "max_lead_min_range": "Bitte 30 bis 1440 Minuten angeben.",
+      "schedule_time_invalid": "Bitte Zeit als HH:MM angeben (Start vor 24:00)."
     }
   },
   "options": {
@@ -68,7 +75,13 @@
           "max_lead_min": "Maximale Vorlaufzeit (Minuten)",
           "sensor_bias_mode": "Nur Mittelwert-Korrektur (langsame Sensoren, z. B. langsam meldende Raumfuehler)",
           "sensor_max_age_min": "Max. Alter Raumfuehler fuer Direktnutzung (Minuten)",
-          "backfill_days": "Historische Daten beim ersten Einrichten einlesen (Tage; 0 = aus)"
+          "backfill_days": "Historische Daten beim ersten Einrichten einlesen (Tage; 0 = aus)",
+          "schedule_weekday_start": "Komfortbeginn Werktag (HH:MM)",
+          "schedule_weekday_end": "Komfortende Werktag (HH:MM)",
+          "schedule_weekend_start": "Komfortbeginn Wochenende (HH:MM)",
+          "schedule_weekend_end": "Komfortende Wochenende (HH:MM)",
+          "preheat_enabled": "Vorheizen aktiv",
+          "write_script": "Schreibskript (optional)"
         }
       }
     }

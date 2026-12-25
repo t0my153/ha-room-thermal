@@ -16,10 +16,17 @@ from .const import (
     CONF_KIND_ROOM,
     CONF_SAFETY_MARGIN,
     CONF_BACKFILL_DAYS,
+    CONF_SCHEDULE_WEEKDAY_START,
+    CONF_SCHEDULE_WEEKDAY_END,
+    CONF_SCHEDULE_WEEKEND_START,
+    CONF_SCHEDULE_WEEKEND_END,
+    CONF_PREHEAT_ENABLED,
+    CONF_WRITE_SCRIPT,
     DEFAULT_SAFETY_MARGIN,
     DEFAULT_BACKFILL_DAYS,
     DOMAIN,
 )
+from .control import parse_hhmm
 from .coordinator import RoomThermalCoordinator, get_house_config
 
 PLATFORMS = ["sensor", "climate", "number", "switch"]
@@ -30,6 +37,7 @@ SERVICE_BACKFILL_HISTORY = "backfill_history"
 SERVICE_BOOST_START = "boost_start"
 SERVICE_BOOST_ADJUST = "boost_adjust"
 SERVICE_BOOST_CANCEL = "boost_cancel"
+SERVICE_SET_SCHEDULE = "set_schedule"
 RESET_SCHEMA = vol.Schema(
     {
         vol.Optional("entry_id"): cv.string,
@@ -62,6 +70,38 @@ BOOST_SCHEMA = vol.Schema(
         vol.Optional("entry_id"): cv.string,
         vol.Optional("room"): cv.string,
         vol.Optional("minutes", default=120): vol.All(vol.Coerce(float), vol.Range(min=-480, max=480)),
+    }
+)
+
+
+def _schedule_start(value: object) -> str:
+    try:
+        minutes = parse_hhmm(str(value))
+    except ValueError as err:
+        raise vol.Invalid(f"invalid start time: {value!r}") from err
+    if minutes >= 1440:
+        raise vol.Invalid("start time must be before 24:00")
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _schedule_end(value: object) -> str:
+    try:
+        minutes = parse_hhmm(str(value))
+    except ValueError as err:
+        raise vol.Invalid(f"invalid end time: {value!r}") from err
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+SCHEDULE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+        vol.Optional("room"): cv.string,
+        vol.Optional("weekday_start"): _schedule_start,
+        vol.Optional("weekday_end"): _schedule_end,
+        vol.Optional("weekend_start"): _schedule_start,
+        vol.Optional("weekend_end"): _schedule_end,
+        vol.Optional("preheat_enabled"): cv.boolean,
+        vol.Optional("write_script"): cv.string,
     }
 )
 
@@ -133,6 +173,38 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(DOMAIN, SERVICE_BOOST_START, _async_boost_start, schema=BOOST_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_BOOST_ADJUST, _async_boost_adjust, schema=BOOST_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_BOOST_CANCEL, _async_boost_cancel, schema=BOOST_SCHEMA)
+
+    async def _async_set_schedule(call: ServiceCall) -> None:
+        updates: dict[str, object] = {}
+        mapping = {
+            "weekday_start": CONF_SCHEDULE_WEEKDAY_START,
+            "weekday_end": CONF_SCHEDULE_WEEKDAY_END,
+            "weekend_start": CONF_SCHEDULE_WEEKEND_START,
+            "weekend_end": CONF_SCHEDULE_WEEKEND_END,
+            "preheat_enabled": CONF_PREHEAT_ENABLED,
+            "write_script": CONF_WRITE_SCRIPT,
+        }
+        for field, key in mapping.items():
+            if field in call.data:
+                value = call.data[field]
+                if key == CONF_WRITE_SCRIPT:
+                    value = str(value).strip() or None
+                updates[key] = value
+        if not updates:
+            return
+        matched = 0
+        for coordinator in _matching_coordinators(hass, call):
+            entry = coordinator.entry
+            hass.config_entries.async_update_entry(
+                entry, options={**entry.options, **updates}
+            )
+            matched += 1
+        if not matched:
+            _LOGGER.warning("room_thermal.set_schedule: kein passender Raum gefunden")
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_SCHEDULE, _async_set_schedule, schema=SCHEDULE_SCHEMA
+    )
     return True
 
 
@@ -155,6 +227,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
     hass.data[DOMAIN][entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.async_setup_listeners()
+    entry.async_on_unload(coordinator.async_unsub_listeners)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     stats = coordinator.model.stats

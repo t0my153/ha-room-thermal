@@ -1,4 +1,4 @@
-"""Virtual, shadow-only climate entity per room (no actuator writes)."""
+"""Virtual climate entity per room (shadow target, optional TRV control)."""
 from __future__ import annotations
 
 from typing import Any
@@ -96,8 +96,12 @@ class RoomThermalClimate(CoordinatorEntity[RoomThermalCoordinator], ClimateEntit
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self._data
         return {
-            "control_active": False,
-            "shadow_mode": True,
+            "control_active": d.get("control_active", False),
+            "shadow_mode": d.get("shadow_mode", True),
+            "comfort_window_active": d.get("comfort_window_active"),
+            "preheat_active": d.get("preheat_active"),
+            "control_target": d.get("control_target"),
+            "next_comfort_start_min": d.get("next_comfort_start_min"),
             "effective_mode": d.get("effective_mode"),
             "comfort_temp": d.get("comfort_temp"),
             "eco_temp": d.get("eco_temp"),

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Set up Room Thermal",
-        "description": "Create the house settings once, then add rooms. This version never writes to heating entities.",
+        "description": "Create the house settings once, then add rooms. TRV control is off by default per room (shadow mode).",
         "menu_options": {
           "house": "House / outdoor temperature",
           "room": "Add room"
@@ -33,7 +33,13 @@
           "max_lead_min": "Maximum lead time (minutes)",
           "sensor_bias_mode": "Average-bias correction only (slow sensors, e.g. smoke detectors)",
           "sensor_max_age_min": "Max. age of room sensor for direct use (minutes)",
-          "backfill_days": "Import history on first setup (days; 0 = off)"
+          "backfill_days": "Import history on first setup (days; 0 = off)",
+          "schedule_weekday_start": "Comfort start weekday (HH:MM)",
+          "schedule_weekday_end": "Comfort end weekday (HH:MM)",
+          "schedule_weekend_start": "Comfort start weekend (HH:MM)",
+          "schedule_weekend_end": "Comfort end weekend (HH:MM)",
+          "preheat_enabled": "Preheat enabled",
+          "write_script": "Write script (optional)"
         }
       }
     },
@@ -43,7 +49,8 @@
     "error": {
       "name_required": "Please enter a room name.",
       "backfill_days_range": "Please enter 0 to 180 days.",
-      "max_lead_min_range": "Please enter 30 to 1440 minutes."
+      "max_lead_min_range": "Please enter 30 to 1440 minutes.",
+      "schedule_time_invalid": "Please enter time as HH:MM (start before 24:00)."
     }
   },
   "options": {
@@ -66,7 +73,13 @@
           "max_lead_min": "Maximum lead time (minutes)",
           "sensor_bias_mode": "Average-bias correction only (slow sensors, e.g. smoke detectors)",
           "sensor_max_age_min": "Max. age of room sensor for direct use (minutes)",
-          "backfill_days": "Import history on first setup (days; 0 = off)"
+          "backfill_days": "Import history on first setup (days; 0 = off)",
+          "schedule_weekday_start": "Comfort start weekday (HH:MM)",
+          "schedule_weekday_end": "Comfort end weekday (HH:MM)",
+          "schedule_weekend_start": "Comfort start weekend (HH:MM)",
+          "schedule_weekend_end": "Comfort end weekend (HH:MM)",
+          "preheat_enabled": "Preheat enabled",
+          "write_script": "Write script (optional)"
         }
       }
     }

@@ -94,3 +94,47 @@ boost_cancel:
       name: Eintrags-ID
       selector:
         text:
+
+set_schedule:
+  name: Zeitplan setzen
+  description: Aendert Komfortzeiten, Vorheizen und Schreibskript eines Raums (laedt den Eintrag neu).
+  fields:
+    room:
+      name: Raum
+      description: Optionaler Raumname; leer = alle Raeume.
+      selector:
+        text:
+    entry_id:
+      name: Eintrags-ID
+      description: Optionale Config-Entry-ID; leer = alle Raeume.
+      selector:
+        text:
+    weekday_start:
+      name: Komfortbeginn Werktag
+      description: "Format HH:MM; 00:00 bis 23:59."
+      selector:
+        text:
+    weekday_end:
+      name: Komfortende Werktag
+      description: "Format HH:MM; 24:00 erlaubt."
+      selector:
+        text:
+    weekend_start:
+      name: Komfortbeginn Wochenende
+      description: "Format HH:MM; 00:00 bis 23:59."
+      selector:
+        text:
+    weekend_end:
+      name: Komfortende Wochenende
+      description: "Format HH:MM; 24:00 erlaubt."
+      selector:
+        text:
+    preheat_enabled:
+      name: Vorheizen aktiv
+      selector:
+        boolean:
+    write_script:
+      name: Schreibskript
+      description: "Service-Name, z. B. script.heizung_sollwert_setzen."
+      selector:
+        text:

@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -34,6 +35,12 @@ from .const import (
     CONF_INFLUX_DB,
     CONF_INFLUX_USER,
     CONF_INFLUX_PASSWORD,
+    CONF_SCHEDULE_WEEKDAY_START,
+    CONF_SCHEDULE_WEEKDAY_END,
+    CONF_SCHEDULE_WEEKEND_START,
+    CONF_SCHEDULE_WEEKEND_END,
+    CONF_PREHEAT_ENABLED,
+    CONF_WRITE_SCRIPT,
     DEFAULT_BACKFILL_DAYS,
     DEFAULT_SAFETY_MARGIN,
     DEFAULT_MAX_LEAD_MIN,
@@ -41,13 +48,25 @@ from .const import (
     DEFAULT_TEMP_OFFSET,
     DEFAULT_COMFORT_TEMP,
     DEFAULT_ECO_TEMP,
+    DEFAULT_SCHEDULE_WEEKDAY_START,
+    DEFAULT_SCHEDULE_WEEKDAY_END,
+    DEFAULT_SCHEDULE_WEEKEND_START,
+    DEFAULT_SCHEDULE_WEEKEND_END,
+    DEFAULT_PREHEAT_ENABLED,
+    DEFAULT_PREHEAT_MIN_CONFIDENCE,
+    DEFAULT_WRITE_SCRIPT,
     BOOST_TARGET,
     BOOST_DEFAULT_MIN,
     SCHEDULE_BOUNDARIES,
+    TARGET_TOLERANCE,
+    MIN_WRITE_INTERVAL_SECONDS,
+    MIN_CONTROL_TARGET,
+    MAX_CONTROL_TARGET,
     DOMAIN,
     STORAGE_VERSION,
     UPDATE_INTERVAL_SECONDS,
 )
+from .control import in_window, next_window_start_min, parse_hhmm, preheat_lead
 from .model import RoomModel
 
 _LOGGER = logging.getLogger(__name__)
@@ -149,6 +168,11 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._store: Store = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self._setpoint_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.setpoints")
         self._setpoints: dict[str, Any] = {}
+        self._last_writes: dict[str, dict[str, float]] = {}
+        self._control_last_write: str | None = None
+        self._control_last_target: float | None = None
+        self._control_last_message: str | None = None
+        self._unsub_listeners: list[Any] = []
         super().__init__(
             hass,
             _LOGGER,
@@ -176,6 +200,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "override_until": None,
             "boost_until": None,
             "last_house_mode": None,
+            "control_enabled": False,
         }
 
     async def async_load(self) -> None:
@@ -214,6 +239,68 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_set_eco(self, value: float) -> None:
         self._setpoints["eco_temp"] = round(max(5.0, min(30.0, float(value))), 1)
         self._save_setpoints()
+        await self.async_request_refresh()
+
+    async def async_set_control_enabled(self, enabled: bool) -> None:
+        self._setpoints["control_enabled"] = bool(enabled)
+        self._save_setpoints()
+        await self.async_request_refresh()
+
+    @property
+    def control_enabled(self) -> bool:
+        return bool(self._setpoints.get("control_enabled", False))
+
+    def _parse_schedule_time(self, key: str, default: str) -> int:
+        raw = self.config.get(key, default)
+        try:
+            return parse_hhmm(raw if raw not in (None, "") else default)
+        except ValueError:
+            _LOGGER.warning(
+                "room_thermal %s: ungueltige Zeit %r fuer %s, nutze %s",
+                self.room_name, raw, key, default,
+            )
+            return parse_hhmm(default)
+
+    def schedule_minutes(self) -> dict[str, int]:
+        """Return the four schedule boundaries as minutes after midnight."""
+        return {
+            "weekday_start": self._parse_schedule_time(CONF_SCHEDULE_WEEKDAY_START, DEFAULT_SCHEDULE_WEEKDAY_START),
+            "weekday_end": self._parse_schedule_time(CONF_SCHEDULE_WEEKDAY_END, DEFAULT_SCHEDULE_WEEKDAY_END),
+            "weekend_start": self._parse_schedule_time(CONF_SCHEDULE_WEEKEND_START, DEFAULT_SCHEDULE_WEEKEND_START),
+            "weekend_end": self._parse_schedule_time(CONF_SCHEDULE_WEEKEND_END, DEFAULT_SCHEDULE_WEEKEND_END),
+        }
+
+    def schedule_strings(self) -> dict[str, str]:
+        """Return the configured schedule boundaries as HH:MM strings."""
+        return {
+            "weekday_start": str(self.config.get(CONF_SCHEDULE_WEEKDAY_START) or DEFAULT_SCHEDULE_WEEKDAY_START),
+            "weekday_end": str(self.config.get(CONF_SCHEDULE_WEEKDAY_END) or DEFAULT_SCHEDULE_WEEKDAY_END),
+            "weekend_start": str(self.config.get(CONF_SCHEDULE_WEEKEND_START) or DEFAULT_SCHEDULE_WEEKEND_START),
+            "weekend_end": str(self.config.get(CONF_SCHEDULE_WEEKEND_END) or DEFAULT_SCHEDULE_WEEKEND_END),
+        }
+
+    def async_setup_listeners(self) -> None:
+        """Refresh immediately when the house mode or setpoint helpers change."""
+        entity_ids: list[str] = ["input_select.haus_modus"]
+        for key in (CONF_TARGET_ENTITY, CONF_ECO_ENTITY):
+            entity = self.config.get(key)
+            if entity and str(entity) not in entity_ids:
+                entity_ids.append(str(entity))
+        if entity_ids:
+            self._unsub_listeners.append(
+                async_track_state_change_event(self.hass, entity_ids, self._async_state_changed)
+            )
+
+    def async_unsub_listeners(self) -> None:
+        """Remove all registered state listeners."""
+        while self._unsub_listeners:
+            unsub = self._unsub_listeners.pop()
+            try:
+                unsub()
+            except Exception:  # noqa: BLE001 - unsub must never block unload
+                pass
+
+    async def _async_state_changed(self, event: Any) -> None:
         await self.async_request_refresh()
 
     async def async_set_override(self, mode: str | None) -> None:
@@ -542,6 +629,42 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return accepted
 
+    def _idle_control_data(self) -> dict[str, Any]:
+        """Control/schedule fields for early-return payloads without a reading."""
+        local_now = dt_util.now()
+        now_min = local_now.hour * 60 + local_now.minute
+        weekday = local_now.weekday()
+        schedule = self.schedule_minutes()
+        if weekday >= 5:
+            window_start = schedule["weekend_start"]
+            window_end = schedule["weekend_end"]
+        else:
+            window_start = schedule["weekday_start"]
+            window_end = schedule["weekday_end"]
+        enabled = self.control_enabled
+        return {
+            "control_enabled": enabled,
+            "control_active": enabled,
+            "shadow_mode": not enabled,
+            "control_target": None,
+            "comfort_window_active": in_window(now_min, window_start, window_end),
+            "next_comfort_start_min": next_window_start_min(
+                now_min,
+                weekday,
+                schedule["weekday_start"],
+                schedule["weekday_end"],
+                schedule["weekend_start"],
+                schedule["weekend_end"],
+            ),
+            "preheat_active": False,
+            "preheat_lead_min": None,
+            "schedule": self.schedule_strings(),
+            "control_blocked": "health_red" if enabled else None,
+            "control_last_write": self._control_last_write,
+            "control_last_target": self._control_last_target,
+            "control_last_message": self._control_last_message,
+        }
+
     async def _async_update_data(self) -> dict[str, Any]:
         if self._backfill_lock.locked():
             if isinstance(self.data, dict):
@@ -557,6 +680,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "heating_flag": False,
                 "valve_position": None,
                 "last_update": dt_util.utcnow().timestamp(),
+                **self._idle_control_data(),
             }
 
         house = get_house_config(self.hass)
@@ -611,8 +735,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "boost_remaining_min": 0.0,
                 "health": "red",
                 "health_reasons": ["climate_unavailable"],
-                "control_active": False,
-                "shadow_mode": True,
+                **self._idle_control_data(),
             }
 
         temp: float | None = None
@@ -690,30 +813,26 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
         now_ts = dt_util.utcnow().timestamp()
-        analysis = self.model.update(
-            now=now_ts,
-            temp=temp,
-            target=target,
-            eco_target=eco_target,
-            heating=heating,
-            valve_position=valve,
-            outdoor=outdoor,
-            cycle_key=_local_cycle_key(now_ts),
+        local_now = dt_util.now()
+        now_min = local_now.hour * 60 + local_now.minute
+        weekday = local_now.weekday()
+        schedule = self.schedule_minutes()
+        if weekday >= 5:
+            window_start = schedule["weekend_start"]
+            window_end = schedule["weekend_end"]
+        else:
+            window_start = schedule["weekday_start"]
+            window_end = schedule["weekday_end"]
+        comfort_window_active = in_window(now_min, window_start, window_end)
+        next_start = next_window_start_min(
+            now_min,
+            weekday,
+            schedule["weekday_start"],
+            schedule["weekday_end"],
+            schedule["weekend_start"],
+            schedule["weekend_end"],
         )
-        analysis.update(
-            {
-                "available": True,
-                "temperature_source": source,
-                "sensor_stale": stale,
-                "reference_age_min": ref_age_min,
-                "sensor_bias_mode": bool(self.config.get(CONF_SENSOR_BIAS)),
-                "climate_count": len(climates),
-                "heating_flag": heating,
-                "valve_position": valve,
-                "last_update": dt_util.utcnow().timestamp(),
-            }
-        )
-        # v0.5.0 shadow control/UI state: never writes to climate entities.
+
         mode_state = self.hass.states.get("input_select.haus_modus")
         house_mode = mode_state.state if mode_state is not None and mode_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE) else "zuhause"
         dirty = False
@@ -738,19 +857,82 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         override_mode = self._setpoints.get("override_mode")
         if boost_active:
             effective_mode = "boost"
-            shadow_target = BOOST_TARGET
+            base_target = BOOST_TARGET
         elif override_mode in ("comfort", "eco"):
             effective_mode = override_mode
-            shadow_target = comfort_temp if override_mode == "comfort" else eco_temp
+            base_target = comfort_temp if override_mode == "comfort" else eco_temp
         elif house_mode == "urlaub":
             effective_mode = "urlaub"
-            shadow_target = 7.0
-        elif house_mode == "zuhause":
+            base_target = 7.0
+        elif house_mode == "zuhause" and comfort_window_active:
             effective_mode = "comfort"
-            shadow_target = comfort_temp
+            base_target = comfort_temp
         else:
             effective_mode = "eco"
-            shadow_target = eco_temp
+            base_target = eco_temp
+
+        eco_helper = _state_float(self.hass, self.config.get(CONF_ECO_ENTITY))
+        model_eco_target = eco_helper if eco_helper is not None else max(7.0, float(base_target) - 2.0)
+
+        # v0.6.0: preheat outside the comfort window when the learned lead time says so.
+        # Use the previous cycle's learned rate/confidence so the model can receive the
+        # preheat target below and keep learning heat rates during the warm-up phase.
+        previous = self.data if isinstance(self.data, dict) else {}
+        preheat_enabled = bool(self.config.get(CONF_PREHEAT_ENABLED, DEFAULT_PREHEAT_ENABLED))
+        preheat_active = False
+        desired_target = float(base_target)
+        prev_lead = preheat_lead(
+            comfort_temp - temp,
+            previous.get("heat_rate"),
+            self.model.safety_margin_min,
+            self.max_lead_min,
+        )
+        if (
+            not boost_active
+            and override_mode not in ("comfort", "eco")
+            and house_mode == "zuhause"
+            and not comfort_window_active
+            and preheat_enabled
+            and temp < comfort_temp - 0.2
+            and float(previous.get("confidence") or 0.0) >= DEFAULT_PREHEAT_MIN_CONFIDENCE
+            and next_start is not None
+            and prev_lead is not None
+            and next_start <= prev_lead
+        ):
+            effective_mode = "comfort"
+            desired_target = comfort_temp
+            preheat_active = True
+
+        analysis = self.model.update(
+            now=now_ts,
+            temp=temp,
+            target=desired_target,
+            eco_target=model_eco_target,
+            heating=heating,
+            valve_position=valve,
+            outdoor=outdoor,
+            cycle_key=_local_cycle_key(now_ts),
+        )
+        analysis.update(
+            {
+                "available": True,
+                "temperature_source": source,
+                "sensor_stale": stale,
+                "reference_age_min": ref_age_min,
+                "sensor_bias_mode": bool(self.config.get(CONF_SENSOR_BIAS)),
+                "climate_count": len(climates),
+                "heating_flag": heating,
+                "valve_position": valve,
+                "last_update": dt_util.utcnow().timestamp(),
+            }
+        )
+        lead = preheat_lead(
+            comfort_temp - temp,
+            analysis.get("heat_rate"),
+            self.model.safety_margin_min,
+            self.max_lead_min,
+        )
+        shadow_target = float(desired_target)
 
         red = False
         yellow = False
@@ -783,6 +965,73 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 yellow = True
                 reasons.append("outdoor_sensor_unavailable")
         health = "red" if red else ("yellow" if yellow else "green")
+        control_enabled = self.control_enabled
+        control_target = (
+            round(max(MIN_CONTROL_TARGET, min(MAX_CONTROL_TARGET, shadow_target)), 1)
+            if control_enabled
+            else None
+        )
+        control_blocked: str | None = None
+        if control_enabled:
+            if health == "red":
+                control_blocked = "health_red"
+            else:
+                raw_script = str(self.config.get(CONF_WRITE_SCRIPT) or DEFAULT_WRITE_SCRIPT).strip()
+                script_name = raw_script.split(".", 1)[1] if raw_script.startswith("script.") else raw_script
+                if not script_name or not self.hass.services.has_service("script", script_name):
+                    control_blocked = "write_script_missing"
+                    _LOGGER.warning(
+                        "room_thermal %s: Schreibskript %s fehlt, Steuerung blockiert",
+                        self.room_name, raw_script,
+                    )
+                else:
+                    for entity_id in climate_ids:
+                        state = self.hass.states.get(entity_id)
+                        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                            continue
+                        current_target = _attr_float(state, "temperature")
+                        is_off = state.state == "off"
+                        needs_write = (
+                            is_off
+                            or current_target is None
+                            or control_target is None
+                            or abs(current_target - control_target) > TARGET_TOLERANCE
+                        )
+                        if not needs_write:
+                            continue
+                        last = self._last_writes.get(entity_id)
+                        if last and now_ts - float(last.get("ts", 0.0)) < MIN_WRITE_INTERVAL_SECONDS:
+                            continue
+                        try:
+                            if is_off:
+                                await self.hass.services.async_call(
+                                    "climate",
+                                    "set_hvac_mode",
+                                    {"entity_id": entity_id, "hvac_mode": "heat"},
+                                    blocking=True,
+                                )
+                            await self.hass.services.async_call(
+                                "script",
+                                script_name,
+                                {"entity": entity_id, "target": control_target},
+                                blocking=True,
+                            )
+                        except Exception as err:  # noqa: BLE001 - never fail the update on a write error
+                            self._control_last_message = f"{entity_id}: {err}"
+                            _LOGGER.warning(
+                                "room_thermal %s: Sollwert schreiben an %s fehlgeschlagen: %s",
+                                self.room_name, entity_id, err,
+                            )
+                            continue
+                        self._last_writes[entity_id] = {"ts": now_ts, "target": control_target}
+                        self._control_last_write = local_now.isoformat(timespec="seconds")
+                        self._control_last_target = control_target
+                        self._control_last_message = f"{entity_id} -> {control_target}"
+                        _LOGGER.info(
+                            "room_thermal %s: Sollwert %.1f an %s geschrieben (Modus %s%s)",
+                            self.room_name, control_target, entity_id, effective_mode,
+                            ", Preheat" if preheat_active else "",
+                        )
         if dirty:
             self._save_setpoints()
         analysis.update(
@@ -798,8 +1047,19 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "boost_remaining_min": round(max(0.0, (float(boost_until) - now_ts) / 60.0), 0) if boost_active else 0.0,
                 "health": health,
                 "health_reasons": reasons,
-                "control_active": False,
-                "shadow_mode": True,
+                "control_enabled": control_enabled,
+                "control_active": control_enabled,
+                "shadow_mode": not control_enabled,
+                "control_target": control_target,
+                "comfort_window_active": comfort_window_active,
+                "next_comfort_start_min": next_start,
+                "preheat_active": preheat_active,
+                "preheat_lead_min": round(lead, 1) if lead is not None else None,
+                "schedule": self.schedule_strings(),
+                "control_blocked": control_blocked,
+                "control_last_write": self._control_last_write,
+                "control_last_target": self._control_last_target,
+                "control_last_message": self._control_last_message,
             }
         )
         self._store.async_delay_save(self.model.to_dict, 30)

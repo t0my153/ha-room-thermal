@@ -31,13 +31,26 @@ from .const import (
     CONF_INFLUX_DB,
     CONF_INFLUX_USER,
     CONF_INFLUX_PASSWORD,
+    CONF_SCHEDULE_WEEKDAY_START,
+    CONF_SCHEDULE_WEEKDAY_END,
+    CONF_SCHEDULE_WEEKEND_START,
+    CONF_SCHEDULE_WEEKEND_END,
+    CONF_PREHEAT_ENABLED,
+    CONF_WRITE_SCRIPT,
     DEFAULT_SAFETY_MARGIN,
     DEFAULT_MAX_LEAD_MIN,
     DEFAULT_SENSOR_MAX_AGE_MIN,
     DEFAULT_BACKFILL_DAYS,
     DEFAULT_TEMP_OFFSET,
+    DEFAULT_SCHEDULE_WEEKDAY_START,
+    DEFAULT_SCHEDULE_WEEKDAY_END,
+    DEFAULT_SCHEDULE_WEEKEND_START,
+    DEFAULT_SCHEDULE_WEEKEND_END,
+    DEFAULT_PREHEAT_ENABLED,
+    DEFAULT_WRITE_SCRIPT,
     DOMAIN,
 )
+from .control import parse_hhmm
 
 
 def _entity_selector(domains: list[str], multiple: bool = False) -> selector.EntitySelector:
@@ -74,6 +87,31 @@ def _parse_max_lead_min(value: Any) -> int | None:
     if minutes < 30 or minutes > 1440:
         return None
     return minutes
+
+
+SCHEDULE_FIELDS = (
+    (CONF_SCHEDULE_WEEKDAY_START, False, DEFAULT_SCHEDULE_WEEKDAY_START),
+    (CONF_SCHEDULE_WEEKDAY_END, True, DEFAULT_SCHEDULE_WEEKDAY_END),
+    (CONF_SCHEDULE_WEEKEND_START, False, DEFAULT_SCHEDULE_WEEKEND_START),
+    (CONF_SCHEDULE_WEEKEND_END, True, DEFAULT_SCHEDULE_WEEKEND_END),
+)
+
+
+def _validate_schedule(user_input: dict[str, Any], errors: dict[str, str]) -> dict[str, str]:
+    """Validate the four schedule strings; return normalised HH:MM values."""
+    values: dict[str, str] = {}
+    for key, is_end, default in SCHEDULE_FIELDS:
+        raw = user_input.get(key, default)
+        try:
+            minutes = parse_hhmm(str(raw))
+        except ValueError:
+            errors[key] = "schedule_time_invalid"
+            continue
+        if not is_end and minutes >= 1440:
+            errors[key] = "schedule_time_invalid"
+            continue
+        values[key] = f"{minutes // 60:02d}:{minutes % 60:02d}"
+    return values
 
 
 def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -176,6 +214,20 @@ def _room_schema(defaults: dict[str, Any], include_name: bool = True) -> vol.Sch
     ] = selector.NumberSelector(
         selector.NumberSelectorConfig(min=30, max=1440, step=1, mode="box", unit_of_measurement="min")
     )
+    for key, _is_end, default in SCHEDULE_FIELDS:
+        fields[vol.Optional(key, default=str(defaults.get(key) or default))] = selector.TextSelector()
+    fields[
+        vol.Optional(
+            CONF_PREHEAT_ENABLED,
+            default=bool(defaults.get(CONF_PREHEAT_ENABLED, DEFAULT_PREHEAT_ENABLED)),
+        )
+    ] = selector.BooleanSelector()
+    fields[
+        vol.Optional(
+            CONF_WRITE_SCRIPT,
+            default=str(defaults.get(CONF_WRITE_SCRIPT) or DEFAULT_WRITE_SCRIPT),
+        )
+    ] = selector.TextSelector()
     return vol.Schema(fields)
 
 
@@ -238,6 +290,7 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
             if max_lead_min is None:
                 errors[CONF_MAX_LEAD_MIN] = "max_lead_min_range"
+            schedule_values = _validate_schedule(user_input, errors)
             if not errors:
                 await self.async_set_unique_id(f"room_{slugify(name)}")
                 self._abort_if_unique_id_configured()
@@ -256,6 +309,12 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_BACKFILL_DAYS: backfill_days,
                         CONF_TEMP_OFFSET: float(user_input.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET)),
                         CONF_MAX_LEAD_MIN: max_lead_min,
+                        **schedule_values,
+                        CONF_PREHEAT_ENABLED: bool(
+                            user_input.get(CONF_PREHEAT_ENABLED, DEFAULT_PREHEAT_ENABLED)
+                        ),
+                        CONF_WRITE_SCRIPT: _clean_optional(user_input.get(CONF_WRITE_SCRIPT))
+                        or DEFAULT_WRITE_SCRIPT,
                     },
                 )
         return self.async_show_form(
@@ -299,6 +358,7 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
             )
             if max_lead_min is None:
                 errors[CONF_MAX_LEAD_MIN] = "max_lead_min_range"
+            schedule_values = _validate_schedule(user_input, errors)
             if not errors:
                 return self.async_create_entry(
                     data={
@@ -312,6 +372,12 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
                         CONF_BACKFILL_DAYS: backfill_days,
                         CONF_TEMP_OFFSET: float(user_input.get(CONF_TEMP_OFFSET, DEFAULT_TEMP_OFFSET)),
                         CONF_MAX_LEAD_MIN: max_lead_min,
+                        **schedule_values,
+                        CONF_PREHEAT_ENABLED: bool(
+                            user_input.get(CONF_PREHEAT_ENABLED, DEFAULT_PREHEAT_ENABLED)
+                        ),
+                        CONF_WRITE_SCRIPT: _clean_optional(user_input.get(CONF_WRITE_SCRIPT))
+                        or DEFAULT_WRITE_SCRIPT,
                     }
                 )
         schema = _house_schema(cfg) if is_house else _room_schema(cfg, include_name=False)

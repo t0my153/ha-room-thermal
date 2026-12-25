@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "room_thermal"
 NAME = "Raum-Thermik"
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 
 CONF_KIND = "kind"
 CONF_KIND_HOUSE = "house"
@@ -28,6 +28,20 @@ CONF_OUTDOOR_SENSOR = "outdoor_sensor"
 CONF_SAFETY_MARGIN = "safety_margin_min"
 CONF_MAX_LEAD_MIN = "max_lead_min"
 
+CONF_SCHEDULE_WEEKDAY_START = "schedule_weekday_start"
+CONF_SCHEDULE_WEEKDAY_END = "schedule_weekday_end"
+CONF_SCHEDULE_WEEKEND_START = "schedule_weekend_start"
+CONF_SCHEDULE_WEEKEND_END = "schedule_weekend_end"
+CONF_PREHEAT_ENABLED = "preheat_enabled"
+CONF_WRITE_SCRIPT = "write_script"
+
+DEFAULT_SCHEDULE_WEEKDAY_START = "00:00"
+DEFAULT_SCHEDULE_WEEKDAY_END = "24:00"
+DEFAULT_SCHEDULE_WEEKEND_START = "00:00"
+DEFAULT_SCHEDULE_WEEKEND_END = "24:00"
+DEFAULT_PREHEAT_ENABLED = True
+DEFAULT_WRITE_SCRIPT = "script.heizung_sollwert_setzen"
+
 DEFAULT_SAFETY_MARGIN = 10.0
 DEFAULT_MAX_LEAD_MIN = 720
 DEFAULT_TEMP_OFFSET = 0.0
@@ -45,4 +59,11 @@ BOOST_TARGET = 21.0
 BOOST_DEFAULT_MIN = 120
 # Local schedule boundaries (minutes after midnight): 05:30, 07:30, 15:30, 22:30
 SCHEDULE_BOUNDARIES = (330, 450, 930, 1350)
-CONTROL_SHADOW_ONLY = True
+CONTROL_SHADOW_ONLY = False
+
+# v0.6.0 control defaults
+DEFAULT_PREHEAT_MIN_CONFIDENCE = 0.5
+TARGET_TOLERANCE = 0.3
+MIN_WRITE_INTERVAL_SECONDS = 60
+MIN_CONTROL_TARGET = 7.0
+MAX_CONTROL_TARGET = 25.0

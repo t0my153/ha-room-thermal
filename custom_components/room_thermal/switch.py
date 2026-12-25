@@ -1,4 +1,4 @@
-"""Comfort/eco override and boost switches (shadow-only)."""
+"""Comfort/eco override, boost and control enable switches."""
 from __future__ import annotations
 
 from typing import Any
@@ -26,6 +26,7 @@ async def async_setup_entry(
         [
             RoomComfortSwitch(coordinator, entry),
             RoomBoostSwitch(coordinator, entry),
+            RoomControlSwitch(coordinator, entry),
         ]
     )
 
@@ -86,6 +87,38 @@ class RoomBoostSwitch(CoordinatorEntity[RoomThermalCoordinator], SwitchEntity):
             "boost_until": d.get("boost_until"),
             "boost_remaining_min": d.get("boost_remaining_min"),
             "boost_target": 21.0,
-            "control_active": False,
-            "shadow_mode": True,
+            "control_active": d.get("control_active", False),
+            "shadow_mode": d.get("shadow_mode", True),
+        }
+
+
+class RoomControlSwitch(CoordinatorEntity[RoomThermalCoordinator], SwitchEntity):
+    _attr_has_entity_name = True
+    _attr_name = "Steuerung"
+
+    def __init__(self, coordinator: RoomThermalCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_control"
+        self._attr_device_info = _device_info(coordinator, entry)
+
+    @property
+    def is_on(self) -> bool:
+        return bool((self.coordinator.data or {}).get("control_enabled", False))
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_control_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_control_enabled(False)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        d = self.coordinator.data or {}
+        return {
+            "control_active": d.get("control_active", False),
+            "shadow_mode": d.get("shadow_mode", True),
+            "control_blocked": d.get("control_blocked"),
+            "control_last_write": d.get("control_last_write"),
+            "control_last_target": d.get("control_last_target"),
+            "control_last_message": d.get("control_last_message"),
         }
