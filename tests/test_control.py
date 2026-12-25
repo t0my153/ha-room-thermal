@@ -3,7 +3,15 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "custom_components", "room_thermal"))
-from control import in_window, next_window_start_min, parse_hhmm, preheat_lead  # noqa: E402
+from control import (  # noqa: E402
+    demand_decision,
+    in_window,
+    next_window_start_min,
+    parse_hhmm,
+    preheat_lead,
+    switch_decision,
+)
+
 
 
 def _raises_value_error(value):
@@ -94,6 +102,61 @@ def test_preheat_lead():
     assert preheat_lead(None, 2.0, 10.0, 720) is None
 
 
+def test_switch_decision_hysteresis():
+    now = 10_000.0
+    # Off -> on only below target - 0.3 K.
+    assert switch_decision(False, 19.7, 20.0, True, now) is False
+    assert switch_decision(False, 19.71, 20.0, True, now) is False
+    assert switch_decision(False, 19.69, 20.0, True, now) is True
+    # On -> off only at/above target.
+    assert switch_decision(True, 19.99, 20.0, True, now) is True
+    assert switch_decision(True, 20.0, 20.0, True, now) is False
+    assert switch_decision(True, 20.2, 20.0, True, now) is False
+
+
+def test_switch_decision_min_runtimes():
+    # Minimum on time (900 s) delays turning off.
+    assert switch_decision(True, 21.0, 20.0, True, 1000.0 + 899.0, last_change=1000.0) is True
+    assert switch_decision(True, 21.0, 20.0, True, 1000.0 + 900.0, last_change=1000.0) is False
+    # Minimum off time (900 s) delays turning on.
+    assert switch_decision(False, 19.0, 20.0, True, 1000.0 + 899.0, last_change=1000.0) is False
+    assert switch_decision(False, 19.0, 20.0, True, 1000.0 + 900.0, last_change=1000.0) is True
+    # Without a known change timestamp the runtime limits are not applied.
+    assert switch_decision(True, 21.0, 20.0, True, 1000.0, last_change=None) is False
+    assert switch_decision(False, 19.0, 20.0, True, 1000.0, last_change=None) is True
+
+
+def test_switch_decision_failsafe():
+    # allow=False forces off and bypasses the minimum on time.
+    assert switch_decision(True, 10.0, 20.0, False, 1001.0, last_change=1000.0) is False
+    assert switch_decision(True, 25.0, 20.0, False, 1001.0, last_change=1000.0) is False
+    assert switch_decision(False, 10.0, 20.0, False, 1001.0, last_change=1000.0) is False
+    # Missing values fail safe.
+    assert switch_decision(True, None, 20.0, True, 1001.0) is False
+    assert switch_decision(True, 10.0, None, True, 1001.0) is False
+
+
+def test_demand_decision_hysteresis():
+    # Off -> on below target - 0.6 K.
+    assert demand_decision(19.6, 20.0, False, True) is False
+    assert demand_decision(19.4, 20.0, False, True) is False
+    assert demand_decision(19.39, 20.0, False, True) is True
+    # On -> off at/above target - 0.3 K.
+    assert demand_decision(19.5, 20.0, True, True) is True
+    assert demand_decision(19.7, 20.0, True, True) is False
+    assert demand_decision(20.0, 20.0, True, True) is False
+    # Band between -0.6 and -0.3 keeps the previous state.
+    assert demand_decision(19.5, 20.0, False, True) is False
+    assert demand_decision(19.5, 20.0, True, True) is True
+
+
+def test_demand_decision_not_allowed():
+    assert demand_decision(10.0, 20.0, True, False) is False
+    assert demand_decision(10.0, 20.0, False, False) is False
+    assert demand_decision(None, 20.0, True, True) is False
+    assert demand_decision(10.0, None, True, True) is False
+
+
 if __name__ == "__main__":
     test_parse_hhmm()
     test_in_window_normal()
@@ -103,4 +166,9 @@ if __name__ == "__main__":
     test_next_start_weekend()
     test_next_start_overnight_and_whole_day()
     test_preheat_lead()
+    test_switch_decision_hysteresis()
+    test_switch_decision_min_runtimes()
+    test_switch_decision_failsafe()
+    test_demand_decision_hysteresis()
+    test_demand_decision_not_allowed()
     print("ALL CONTROL TESTS PASSED")

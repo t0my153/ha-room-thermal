@@ -29,7 +29,7 @@ from .const import (
 from .control import parse_hhmm
 from .coordinator import RoomThermalCoordinator, get_house_config
 
-PLATFORMS = ["sensor", "climate", "number", "switch"]
+PLATFORMS = ["sensor", "climate", "number", "switch", "binary_sensor"]
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_RESET_LEARNING = "reset_learning"
@@ -214,6 +214,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     kind = entry.data.get(CONF_KIND)
     if kind == CONF_KIND_HOUSE:
         entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+        await hass.config_entries.async_forward_entry_setups(entry, ["binary_sensor"])
         return True
 
     config = {**entry.data, **entry.options}
@@ -257,6 +258,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.data.get(CONF_KIND) == CONF_KIND_ROOM:
         await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    elif entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+        await hass.config_entries.async_unload_platforms(entry, ["binary_sensor"])
     return True
 
 

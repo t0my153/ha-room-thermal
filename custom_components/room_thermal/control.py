@@ -77,3 +77,70 @@ def preheat_lead(
         return None
     lead = float(diff_k) / float(heat_rate) * 60.0 + float(safety_margin_min)
     return min(float(max_lead_min), lead)
+
+# v0.7.0: ceiling-heating switch actuator and heat-demand helpers.
+try:  # allow standalone import from tests (no package context)
+    from .const import (
+        SWITCH_MIN_OFF_SECONDS,
+        SWITCH_MIN_ON_SECONDS,
+        TARGET_TOLERANCE,
+    )
+except ImportError:  # pragma: no cover - tests import this module top-level
+    from const import (  # type: ignore[no-redef]
+        SWITCH_MIN_OFF_SECONDS,
+        SWITCH_MIN_ON_SECONDS,
+        TARGET_TOLERANCE,
+    )
+
+DEMAND_ON_OFFSET = 0.6
+DEMAND_OFF_OFFSET = 0.3
+
+
+def switch_decision(
+    current_on: bool,
+    temp: float | None,
+    target: float | None,
+    allow: bool,
+    now: float,
+    last_change: float | None = None,
+    min_on_seconds: float = SWITCH_MIN_ON_SECONDS,
+    min_off_seconds: float = SWITCH_MIN_OFF_SECONDS,
+    tolerance: float = TARGET_TOLERANCE,
+) -> bool:
+    """Decide the ceiling-heating switch state with hysteresis and min runtimes.
+
+    * Off -> On when temp < target - tolerance.
+    * On -> Off when temp >= target.
+    * Minimum on/off times are honoured for normal control decisions only.
+    * allow=False (control disabled, health red, no target) forces the switch off
+      as a fail-safe and bypasses the minimum runtimes.
+    """
+    if not allow:
+        return False
+    if temp is None or target is None:
+        return False
+    if current_on:
+        if temp < float(target):
+            return True
+        if last_change is not None and float(now) - float(last_change) < float(min_on_seconds):
+            return True
+        return False
+    if temp < float(target) - float(tolerance):
+        if last_change is not None and float(now) - float(last_change) < float(min_off_seconds):
+            return False
+        return True
+    return False
+
+
+def demand_decision(
+    temp: float | None,
+    target: float | None,
+    previous_on: bool,
+    allow: bool,
+) -> bool:
+    """Decide whether a room currently needs heat (hysteresis -0.6 K / -0.3 K)."""
+    if not allow or temp is None or target is None:
+        return False
+    if previous_on:
+        return float(temp) < float(target) - DEMAND_OFF_OFFSET
+    return float(temp) < float(target) - DEMAND_ON_OFFSET

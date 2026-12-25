@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "room_thermal"
 NAME = "Raum-Thermik"
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 CONF_KIND = "kind"
 CONF_KIND_HOUSE = "house"
@@ -11,6 +11,7 @@ CONF_KIND_ROOM = "room"
 
 CONF_ROOM_NAME = "room_name"
 CONF_CLIMATE_ENTITY = "climate_entity"
+CONF_HEATER_SWITCH = "heater_switch"
 CONF_TEMP_SENSOR = "temp_sensor"
 CONF_TARGET_ENTITY = "target_entity"
 CONF_ECO_ENTITY = "eco_entity"
@@ -67,3 +68,7 @@ TARGET_TOLERANCE = 0.3
 MIN_WRITE_INTERVAL_SECONDS = 60
 MIN_CONTROL_TARGET = 7.0
 MAX_CONTROL_TARGET = 25.0
+
+# v0.7.0 switch actuator (ceiling heating) defaults
+SWITCH_MIN_ON_SECONDS = 900
+SWITCH_MIN_OFF_SECONDS = 900

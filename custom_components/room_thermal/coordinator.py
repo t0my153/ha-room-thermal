@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CLIMATE_ENTITY,
+    CONF_HEATER_SWITCH,
     CONF_ECO_ENTITY,
     CONF_KIND,
     CONF_KIND_HOUSE,
@@ -62,11 +63,20 @@ from .const import (
     MIN_WRITE_INTERVAL_SECONDS,
     MIN_CONTROL_TARGET,
     MAX_CONTROL_TARGET,
+    SWITCH_MIN_ON_SECONDS,
+    SWITCH_MIN_OFF_SECONDS,
     DOMAIN,
     STORAGE_VERSION,
     UPDATE_INTERVAL_SECONDS,
 )
-from .control import in_window, next_window_start_min, parse_hhmm, preheat_lead
+from .control import (
+    demand_decision,
+    in_window,
+    next_window_start_min,
+    parse_hhmm,
+    preheat_lead,
+    switch_decision,
+)
 from .model import RoomModel
 
 _LOGGER = logging.getLogger(__name__)
@@ -152,6 +162,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         self.config = config
         self.room_name: str = config["room_name"]
+        self.heater_switch: str | None = str(config.get(CONF_HEATER_SWITCH) or "").strip() or None
         raw_margin = config.get(CONF_SAFETY_MARGIN, DEFAULT_SAFETY_MARGIN)
         self.safety_margin_min = float(
             DEFAULT_SAFETY_MARGIN if raw_margin is None else raw_margin
@@ -172,6 +183,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._control_last_write: str | None = None
         self._control_last_target: float | None = None
         self._control_last_message: str | None = None
+        self._demand_announced = False
         self._unsub_listeners: list[Any] = []
         super().__init__(
             hass,
@@ -249,6 +261,92 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def control_enabled(self) -> bool:
         return bool(self._setpoints.get("control_enabled", False))
+
+    def _notify_demand_changed(self) -> None:
+        """Fire the demand event after the coordinator has published new data."""
+        async def _notify() -> None:
+            await asyncio.sleep(0)
+            self.hass.bus.async_fire(f"{DOMAIN}_demand_changed")
+
+        self.hass.async_create_task(
+            _notify(), name=f"room_thermal demand event {self.entry.entry_id}"
+        )
+
+    async def _async_apply_switch(
+        self,
+        entity_id: str,
+        turn_on: bool,
+        now_ts: float,
+        control_target: float | None,
+        local_now: datetime,
+        effective_mode: str = "unknown",
+    ) -> bool:
+        """Write the ceiling-heating switch; never raise into the update loop."""
+        service = "turn_on" if turn_on else "turn_off"
+        try:
+            await self.hass.services.async_call(
+                "switch", service, {"entity_id": entity_id}, blocking=True
+            )
+        except Exception as err:  # noqa: BLE001 - never fail the update on a write error
+            self._control_last_message = f"{entity_id}: {err}"
+            _LOGGER.warning(
+                "room_thermal %s: Deckenheizung %s schreiben fehlgeschlagen: %s",
+                self.room_name, entity_id, err,
+            )
+            return False
+        self._last_writes[entity_id] = {"ts": now_ts, "target": control_target}
+        self._control_last_write = local_now.isoformat(timespec="seconds")
+        self._control_last_target = control_target
+        self._control_last_message = f"{entity_id} -> {'on' if turn_on else 'off'}"
+        _LOGGER.info(
+            "room_thermal %s: Deckenheizung %s auf %s geschaltet (Modus %s)",
+            self.room_name, entity_id, "ein" if turn_on else "aus", effective_mode,
+        )
+        return True
+
+    def _degraded_switch_payload(
+        self,
+        reason: str,
+        ref_age_min: float | None,
+        local_now: datetime,
+    ) -> dict[str, Any]:
+        """Payload for a switch room without a usable temperature sensor."""
+        now_ts = dt_util.utcnow().timestamp()
+        if self._setpoints.get("heat_demand"):
+            self._setpoints["heat_demand"] = False
+            self._save_setpoints()
+            self._notify_demand_changed()
+        payload: dict[str, Any] = {
+            "available": False,
+            "phase": "unknown",
+            "temp": None,
+            "target": None,
+            "eco_target": None,
+            "temperature_source": "sensor",
+            "sensor_stale": True,
+            "reference_age_min": ref_age_min,
+            "sensor_bias_mode": bool(self.config.get(CONF_SENSOR_BIAS)),
+            "climate_count": 0,
+            "heating_flag": False,
+            "valve_position": None,
+            "last_update": now_ts,
+            "comfort_temp": self._setpoints.get("comfort_temp"),
+            "eco_temp": self._setpoints.get("eco_temp"),
+            "effective_mode": "unknown",
+            "shadow_target": None,
+            "override_mode": self._setpoints.get("override_mode"),
+            "override_until": self._setpoints.get("override_until"),
+            "boost_active": False,
+            "boost_until": self._setpoints.get("boost_until"),
+            "boost_remaining_min": 0.0,
+            "health": "red",
+            "health_reasons": [reason],
+            **self._idle_control_data(),
+        }
+        payload["health"] = "red"
+        payload["health_reasons"] = [reason]
+        payload["heat_demand"] = False
+        return payload
 
     def _parse_schedule_time(self, key: str, default: str) -> int:
         raw = self.config.get(key, default)
@@ -663,6 +761,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "control_last_write": self._control_last_write,
             "control_last_target": self._control_last_target,
             "control_last_message": self._control_last_message,
+            "heat_demand": bool(self._setpoints.get("heat_demand", False)),
         }
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -680,6 +779,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "heating_flag": False,
                 "valve_position": None,
                 "last_update": dt_util.utcnow().timestamp(),
+                "heat_demand": bool(self._setpoints.get("heat_demand", False)),
                 **self._idle_control_data(),
             }
 
@@ -695,6 +795,15 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         current_temps: list[float] = []
         targets: list[float] = []
         heating_any = False
+        heater_switch_id = str(self.config.get(CONF_HEATER_SWITCH) or "").strip() or None
+        switch_state = self.hass.states.get(heater_switch_id) if heater_switch_id else None
+        switch_available = switch_state is not None and switch_state.state not in (
+            STATE_UNAVAILABLE,
+            STATE_UNKNOWN,
+        )
+        switch_on = bool(switch_available and switch_state.state == "on")
+        if switch_on:
+            heating_any = True
         for cid in climate_ids:
             state = self.hass.states.get(cid)
             if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -708,7 +817,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 targets.append(tv)
             if state.attributes.get("hvac_action") == "heating":
                 heating_any = True
-        if not climates:
+        if not climates and not heater_switch_id:
             now_ts = dt_util.utcnow().timestamp()
             return {
                 "available": False,
@@ -751,7 +860,8 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if age is not None:
             ref_age_min = round(age / 60.0, 1)
 
-        if self.config.get(CONF_SENSOR_BIAS):
+        bias_mode = bool(self.config.get(CONF_SENSOR_BIAS))
+        if bias_mode and (current_temps or not heater_switch_id):
             # Slow reference sensor: use fast TRV signal and apply an EWMA bias.
             if not current_temps:
                 raise UpdateFailed(f"Keine gueltige TRV-Temperatur fuer {self.room_name}")
@@ -784,7 +894,24 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if temp is None and current_temps:
                 temp = sum(current_temps) / len(current_temps)
                 source = "climate"
+            if temp is None and heater_switch_id and sensor_value is not None:
+                # Ceiling-heating rooms have no TRV fallback: keep the stale sensor
+                # value so health stays red and the switch fails safe.
+                temp = sensor_value
+                source = "sensor"
             if temp is None:
+                if heater_switch_id:
+                    state = switch_state
+                    if state is not None and state.state == "on":
+                        await self._async_apply_switch(
+                            heater_switch_id, False, dt_util.utcnow().timestamp(), None, dt_util.now()
+                        )
+                    reason = (
+                        "room_sensor_unavailable"
+                        if sensor_value is None
+                        else "room_sensor_stale"
+                    )
+                    return self._degraded_switch_payload(reason, ref_age_min, dt_util.now())
                 raise UpdateFailed(f"Keine gueltige Temperatur fuer {self.room_name}")
             temp += offset
 
@@ -952,6 +1079,9 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if len(climates) < len(climate_ids):
             yellow = True
             reasons.append("climate_unavailable")
+        if heater_switch_id and not switch_available:
+            yellow = True
+            reasons.append("heater_switch_unavailable")
         for vid in valve_ids:
             vstate = self.hass.states.get(vid)
             if vstate is None or vstate.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -975,6 +1105,9 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if control_enabled:
             if health == "red":
                 control_blocked = "health_red"
+            elif heater_switch_id:
+                if not switch_available:
+                    control_blocked = "heater_switch_unavailable"
             else:
                 raw_script = str(self.config.get(CONF_WRITE_SCRIPT) or DEFAULT_WRITE_SCRIPT).strip()
                 script_name = raw_script.split(".", 1)[1] if raw_script.startswith("script.") else raw_script
@@ -1032,6 +1165,62 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             self.room_name, control_target, entity_id, effective_mode,
                             ", Preheat" if preheat_active else "",
                         )
+        if heater_switch_id and switch_available:
+            allow_switch = control_enabled and health != "red"
+            last_change_ts: float | None = None
+            if switch_state is not None:
+                changed = getattr(switch_state, "last_changed", None) or getattr(
+                    switch_state, "last_updated", None
+                )
+                if changed is not None:
+                    if changed.tzinfo is None:
+                        changed = changed.replace(tzinfo=timezone.utc)
+                    last_change_ts = changed.timestamp()
+            desired_on = switch_decision(
+                current_on=switch_on,
+                temp=temp,
+                target=control_target,
+                allow=allow_switch,
+                now=now_ts,
+                last_change=last_change_ts,
+                min_on_seconds=SWITCH_MIN_ON_SECONDS,
+                min_off_seconds=SWITCH_MIN_OFF_SECONDS,
+                tolerance=TARGET_TOLERANCE,
+            )
+            if desired_on != switch_on:
+                last = self._last_writes.get(heater_switch_id)
+                recent = bool(
+                    last
+                    and now_ts - float(last.get("ts", 0.0)) < MIN_WRITE_INTERVAL_SECONDS
+                )
+                # Debounce normal writes; the fail-safe off always goes through.
+                if not (allow_switch and recent):
+                    await self._async_apply_switch(
+                        heater_switch_id,
+                        desired_on,
+                        now_ts,
+                        control_target,
+                        local_now,
+                        effective_mode,
+                    )
+
+        demand_target = float(shadow_target)
+        demand_allow = (
+            control_enabled
+            and health != "red"
+            and demand_target > MIN_CONTROL_TARGET
+        )
+        previous_demand = bool(self._setpoints.get("heat_demand", False))
+        heat_demand = demand_decision(
+            temp, demand_target, previous_demand, demand_allow
+        )
+        if heat_demand != previous_demand:
+            self._setpoints["heat_demand"] = heat_demand
+            dirty = True
+        if heat_demand != previous_demand or (heat_demand and not self._demand_announced):
+            self._demand_announced = bool(heat_demand)
+            self._notify_demand_changed()
+
         if dirty:
             self._save_setpoints()
         analysis.update(
@@ -1060,6 +1249,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "control_last_write": self._control_last_write,
                 "control_last_target": self._control_last_target,
                 "control_last_message": self._control_last_message,
+                "heat_demand": heat_demand,
             }
         )
         self._store.async_delay_save(self.model.to_dict, 30)

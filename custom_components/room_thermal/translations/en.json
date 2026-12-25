@@ -39,8 +39,10 @@
           "schedule_weekend_start": "Comfort start weekend (HH:MM)",
           "schedule_weekend_end": "Comfort end weekend (HH:MM)",
           "preheat_enabled": "Preheat enabled",
-          "write_script": "Write script (optional)"
-        }
+          "write_script": "Write script (optional)",
+          "heater_switch": "Ceiling heating switch (optional)"
+        },
+        "description": "Either climate entities (TRVs) or a ceiling heating switch is required. With a switch, the room temperature sensor is required; without a switch the TRV sensor is used when no room sensor is set."
       }
     },
     "abort": {
@@ -50,7 +52,9 @@
       "name_required": "Please enter a room name.",
       "backfill_days_range": "Please enter 0 to 180 days.",
       "max_lead_min_range": "Please enter 30 to 1440 minutes.",
-      "schedule_time_invalid": "Please enter time as HH:MM (start before 24:00)."
+      "schedule_time_invalid": "Please enter time as HH:MM (start before 24:00).",
+      "climate_or_heater_required": "Please select climate entities or a ceiling heating switch.",
+      "temp_sensor_required_for_switch": "A room temperature sensor is required when using a ceiling heating switch."
     }
   },
   "options": {
@@ -79,7 +83,8 @@
           "schedule_weekend_start": "Comfort start weekend (HH:MM)",
           "schedule_weekend_end": "Comfort end weekend (HH:MM)",
           "preheat_enabled": "Preheat enabled",
-          "write_script": "Write script (optional)"
+          "write_script": "Write script (optional)",
+          "heater_switch": "Ceiling heating switch (optional)"
         }
       }
     }

@@ -1,0 +1,124 @@
+"""Heat-demand binary sensors for rooms and the house aggregate."""
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import CONF_KIND, CONF_KIND_HOUSE, DOMAIN, NAME
+from .coordinator import RoomThermalCoordinator
+
+
+def _room_device_info(
+    coordinator: RoomThermalCoordinator, entry: ConfigEntry
+) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=coordinator.room_name,
+        manufacturer="Raum-Thermik",
+        model="Thermisches Lernmodell",
+        entry_type=DeviceEntryType.SERVICE,
+    )
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    if entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+        async_add_entities([HouseHeatDemandBinarySensor(hass, entry)])
+        return
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if coordinator is None:
+        return
+    async_add_entities([RoomHeatDemandBinarySensor(coordinator, entry)])
+
+
+class RoomHeatDemandBinarySensor(
+    CoordinatorEntity[RoomThermalCoordinator], BinarySensorEntity
+):
+    """Whether the room currently needs heat."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Heizbedarf"
+    _attr_icon = "mdi:radiator"
+
+    def __init__(self, coordinator: RoomThermalCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_heat_demand"
+        self._attr_device_info = _room_device_info(coordinator, entry)
+
+    @property
+    def is_on(self) -> bool:
+        return bool((self.coordinator.data or {}).get("heat_demand"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        target = data.get("control_target")
+        if target is None:
+            target = data.get("shadow_target")
+        return {
+            "target": target,
+            "temperature": data.get("temp"),
+        }
+
+
+class HouseHeatDemandBinarySensor(BinarySensorEntity):
+    """Aggregate: at least one room currently needs heat."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Heizbedarf"
+    _attr_icon = "mdi:radiator"
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self._attr_unique_id = f"{entry.entry_id}_heat_demand"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=NAME,
+            manufacturer=NAME,
+            model="Haus-Aggregat",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    def _room_coordinators(self) -> list[RoomThermalCoordinator]:
+        return [
+            coordinator
+            for coordinator in self.hass.data.get(DOMAIN, {}).values()
+            if isinstance(coordinator, RoomThermalCoordinator)
+        ]
+
+    @property
+    def is_on(self) -> bool:
+        return any(
+            bool((coordinator.data or {}).get("heat_demand"))
+            for coordinator in self._room_coordinators()
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        rooms = [
+            coordinator.room_name
+            for coordinator in self._room_coordinators()
+            if (coordinator.data or {}).get("heat_demand")
+        ]
+        return {"rooms": sorted(rooms)}
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                f"{DOMAIN}_demand_changed", self._handle_demand_event
+            )
+        )
+
+    @callback
+    def _handle_demand_event(self, event: Any) -> None:
+        self.async_write_ha_state()

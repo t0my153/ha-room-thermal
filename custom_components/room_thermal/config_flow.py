@@ -12,6 +12,7 @@ from homeassistant.util import slugify
 
 from .const import (
     CONF_CLIMATE_ENTITY,
+    CONF_HEATER_SWITCH,
     CONF_ECO_ENTITY,
     CONF_KIND,
     CONF_KIND_HOUSE,
@@ -158,9 +159,14 @@ def _room_schema(defaults: dict[str, Any], include_name: bool = True) -> vol.Sch
             fields[vol.Required(CONF_ROOM_NAME)] = selector.TextSelector()
     climates = _clean_entity_list(defaults.get(CONF_CLIMATE_ENTITY))
     if climates:
-        fields[vol.Required(CONF_CLIMATE_ENTITY, default=climates)] = _entity_selector(["climate"], multiple=True)
+        fields[vol.Optional(CONF_CLIMATE_ENTITY, default=climates)] = _entity_selector(["climate"], multiple=True)
     else:
-        fields[vol.Required(CONF_CLIMATE_ENTITY)] = _entity_selector(["climate"], multiple=True)
+        fields[vol.Optional(CONF_CLIMATE_ENTITY)] = _entity_selector(["climate"], multiple=True)
+    heater_switch = _clean_optional(defaults.get(CONF_HEATER_SWITCH))
+    heater_kwargs: dict[str, Any] = {}
+    if heater_switch:
+        heater_kwargs["description"] = {"suggested_value": heater_switch}
+    fields[vol.Optional(CONF_HEATER_SWITCH, **heater_kwargs)] = _entity_selector(["switch"])
     for key, domains, multiple in (
         (CONF_TEMP_SENSOR, ["sensor"], False),
         (CONF_TARGET_ENTITY, ["number", "input_number"], False),
@@ -248,6 +254,17 @@ def _clean_entity_list(value: Any) -> list[str]:
         return [str(value)]
 
 
+def _validate_room_actuator(user_input: dict[str, Any], errors: dict[str, str]) -> None:
+    """Require either TRV climate entities or a heater switch (and its sensor)."""
+    climates = _clean_entity_list(user_input.get(CONF_CLIMATE_ENTITY))
+    heater_switch = _clean_optional(user_input.get(CONF_HEATER_SWITCH))
+    temp_sensor = _clean_optional(user_input.get(CONF_TEMP_SENSOR))
+    if not climates and not heater_switch:
+        errors[CONF_CLIMATE_ENTITY] = "climate_or_heater_required"
+    if heater_switch and not temp_sensor:
+        errors[CONF_TEMP_SENSOR] = "temp_sensor_required_for_switch"
+
+
 class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Set up the house settings once and add rooms through the UI."""
 
@@ -291,6 +308,7 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if max_lead_min is None:
                 errors[CONF_MAX_LEAD_MIN] = "max_lead_min_range"
             schedule_values = _validate_schedule(user_input, errors)
+            _validate_room_actuator(user_input, errors)
             if not errors:
                 await self.async_set_unique_id(f"room_{slugify(name)}")
                 self._abort_if_unique_id_configured()
@@ -300,6 +318,7 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_KIND: CONF_KIND_ROOM,
                         CONF_ROOM_NAME: name,
                         CONF_CLIMATE_ENTITY: _clean_entity_list(user_input.get(CONF_CLIMATE_ENTITY)),
+                        CONF_HEATER_SWITCH: _clean_optional(user_input.get(CONF_HEATER_SWITCH)),
                         CONF_TEMP_SENSOR: _clean_optional(user_input.get(CONF_TEMP_SENSOR)),
                         CONF_TARGET_ENTITY: _clean_optional(user_input.get(CONF_TARGET_ENTITY)),
                         CONF_ECO_ENTITY: _clean_optional(user_input.get(CONF_ECO_ENTITY)),
@@ -359,10 +378,12 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
             if max_lead_min is None:
                 errors[CONF_MAX_LEAD_MIN] = "max_lead_min_range"
             schedule_values = _validate_schedule(user_input, errors)
+            _validate_room_actuator(user_input, errors)
             if not errors:
                 return self.async_create_entry(
                     data={
                         CONF_CLIMATE_ENTITY: _clean_entity_list(user_input.get(CONF_CLIMATE_ENTITY)),
+                        CONF_HEATER_SWITCH: _clean_optional(user_input.get(CONF_HEATER_SWITCH)),
                         CONF_TEMP_SENSOR: _clean_optional(user_input.get(CONF_TEMP_SENSOR)),
                         CONF_TARGET_ENTITY: _clean_optional(user_input.get(CONF_TARGET_ENTITY)),
                         CONF_ECO_ENTITY: _clean_optional(user_input.get(CONF_ECO_ENTITY)),
