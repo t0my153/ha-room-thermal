@@ -16,6 +16,7 @@ from .const import (
     CONF_KIND_ROOM,
     CONF_SAFETY_MARGIN,
     CONF_BACKFILL_DAYS,
+    CONF_CLIMATE_ENTITY,
     CONF_SCHEDULE_WEEKDAY_START,
     CONF_SCHEDULE_WEEKDAY_END,
     CONF_SCHEDULE_WEEKEND_START,
@@ -26,6 +27,7 @@ from .const import (
     DEFAULT_BACKFILL_DAYS,
     DOMAIN,
 )
+from .child_lock import ChildLockGuard, _as_entity_list
 from .control import parse_hhmm
 from .coordinator import RoomThermalCoordinator, get_house_config
 
@@ -231,6 +233,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.async_setup_listeners()
     entry.async_on_unload(coordinator.async_unsub_listeners)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    child_lock = ChildLockGuard(
+        hass, _as_entity_list(config.get(CONF_CLIMATE_ENTITY))
+    )
+    await child_lock.async_setup()
+    entry.async_on_unload(child_lock.async_unload)
 
     stats = coordinator.model.stats
     observations = sum(getattr(stats, name, 0) for name in ("heat_n", "cool_n", "tau_n"))

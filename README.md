@@ -28,6 +28,9 @@ Heizungsentitäten. Ab v0.6.0 kann die TRV-Steuerung pro Raum über den Switch
   automatischer Vorlauf auf Basis der gelernten Aufheizrate
 - **Optionale TRV-Steuerung** (ab v0.6.0, Standard aus): schreibt Sollwerte
   über ein konfigurierbares Skript; Kessel/Hausbedarf bleiben außen vor
+- **Kindersicherung** (ab v0.7.1): schaltet die Child-Lock-Schalter der
+  konfigurierten TRVs beim Setup ein und reagiert ereignisgesteuert, wenn ein
+  Child Lock auf `off` wechselt – ohne Timer oder Polling
 
 ## Sensoren je Raum
 
@@ -50,6 +53,15 @@ Beispiel mit Raumslug `room1`:
 
 Alle Sensoren führen Attribute mit Ziel, Absenkziel, Außentemperatur,
 Außentemperatur-Bin, Phase und Anzahl der Lernproben.
+
+## Kindersicherung (v0.7.1)
+
+Für jede konfigurierte Klima-Entity wird über die Geräte-Registry der
+zugehörige Child-Lock-Schalter (`switch.*_child_lock`, `Child lock`,
+`Kindersicherung`) gesucht. Der Guard läuft einmal beim Setup und danach nur
+bei State-Change-Events, die ein Child Lock auf `off` melden. Es gibt keinen
+zusätzlichen Update-Timer und keinen Polling-Loop. Schlägt die Suche fehl,
+bleibt das Setup unberührt.
 
 ## Als Variable nutzen
 
