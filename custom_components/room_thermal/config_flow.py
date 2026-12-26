@@ -38,6 +38,8 @@ from .const import (
     CONF_SCHEDULE_WEEKEND_END,
     CONF_PREHEAT_ENABLED,
     CONF_WRITE_SCRIPT,
+    CONF_PRESENCE_CALENDAR,
+    CONF_PRESENCE_PERSONS,
     DEFAULT_SAFETY_MARGIN,
     DEFAULT_MAX_LEAD_MIN,
     DEFAULT_SENSOR_MAX_AGE_MIN,
@@ -122,6 +124,16 @@ def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
         fields[vol.Required(CONF_OUTDOOR_SENSOR, default=outdoor)] = _entity_selector(["sensor"])
     else:
         fields[vol.Required(CONF_OUTDOOR_SENSOR)] = _entity_selector(["sensor"])
+    presence_calendar = _clean_optional(defaults.get(CONF_PRESENCE_CALENDAR))
+    if presence_calendar:
+        fields[vol.Optional(CONF_PRESENCE_CALENDAR, description={"suggested_value": presence_calendar})] = _entity_selector(["calendar"])
+    else:
+        fields[vol.Optional(CONF_PRESENCE_CALENDAR)] = _entity_selector(["calendar"])
+    presence_persons = _clean_optional(defaults.get(CONF_PRESENCE_PERSONS))
+    persons_kwargs: dict[str, Any] = {}
+    if presence_persons:
+        persons_kwargs["description"] = {"suggested_value": presence_persons}
+    fields[vol.Optional(CONF_PRESENCE_PERSONS, **persons_kwargs)] = selector.TextSelector()
     fields[
         vol.Optional(
             CONF_SAFETY_MARGIN,
@@ -287,6 +299,8 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_INFLUX_DB: _clean_optional(user_input.get(CONF_INFLUX_DB)),
                     CONF_INFLUX_USER: _clean_optional(user_input.get(CONF_INFLUX_USER)),
                     CONF_INFLUX_PASSWORD: _clean_optional(user_input.get(CONF_INFLUX_PASSWORD)),
+                    CONF_PRESENCE_CALENDAR: _clean_optional(user_input.get(CONF_PRESENCE_CALENDAR)),
+                    CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
                 },
             )
         return self.async_show_form(step_id="house", data_schema=_house_schema({}))
@@ -365,6 +379,8 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
                         CONF_INFLUX_DB: _clean_optional(user_input.get(CONF_INFLUX_DB)),
                         CONF_INFLUX_USER: _clean_optional(user_input.get(CONF_INFLUX_USER)),
                         CONF_INFLUX_PASSWORD: _clean_optional(user_input.get(CONF_INFLUX_PASSWORD)) or cfg.get(CONF_INFLUX_PASSWORD),
+                        CONF_PRESENCE_CALENDAR: _clean_optional(user_input.get(CONF_PRESENCE_CALENDAR)),
+                        CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
                     }
                 )
             backfill_days = _parse_backfill_days(

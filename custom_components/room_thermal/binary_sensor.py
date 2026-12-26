@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_KIND, CONF_KIND_HOUSE, DOMAIN, NAME
 from .coordinator import RoomThermalCoordinator
+from .presence_coordinator import HousePresenceCoordinator, presence_data_key
 
 
 def _room_device_info(
@@ -32,7 +33,11 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     if entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
-        async_add_entities([HouseHeatDemandBinarySensor(hass, entry)])
+        entities: list[Any] = [HouseHeatDemandBinarySensor(hass, entry)]
+        presence = hass.data.get(DOMAIN, {}).get(presence_data_key(entry.entry_id))
+        if isinstance(presence, HousePresenceCoordinator):
+            entities.append(HousePresenceBinarySensor(presence, entry))
+        async_add_entities(entities)
         return
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     if coordinator is None:
@@ -122,3 +127,40 @@ class HouseHeatDemandBinarySensor(BinarySensorEntity):
     @callback
     def _handle_demand_event(self, event: Any) -> None:
         self.async_write_ha_state()
+
+
+class HousePresenceBinarySensor(
+    CoordinatorEntity[HousePresenceCoordinator], BinarySensorEntity
+):
+    """Read-only face of the calendar presence snapshot (shadow mode)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Abwesenheit"
+    _attr_icon = "mdi:account-off"
+
+    def __init__(
+        self, coordinator: HousePresenceCoordinator, entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_house_absent"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=NAME,
+            manufacturer=NAME,
+            model="Haus-Aggregat",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def is_on(self) -> bool:
+        return bool((self.coordinator.data or {}).get("house_absent"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        return {
+            "persons": data.get("persons", {}),
+            "school_holiday": bool(data.get("school_holiday", False)),
+            "calendar_entity": data.get("calendar_entity"),
+            "configured_persons": list(data.get("configured_persons") or []),
+        }

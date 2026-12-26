@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 ABSENCE_TAG_WORK = "Arbeit"
 ABSENCE_TAG_SCHOOL = "Schule"
@@ -29,7 +29,7 @@ class AbsenceEvent:
 
 
 def parse_event_title(title: str) -> tuple[str, str] | None:
-    """Parse titles like 'Arbeit Thomas', 'Schule: Nele', 'Schule - Nele'.
+    """Parse titles like 'Arbeit Person A', 'Schule: Person B', 'Schule - Person B'.
 
     Returns (canonical tag, trimmed person) or None for unknown tags / empty
     person names.
@@ -50,6 +50,34 @@ def parse_event_title(title: str) -> tuple[str, str] | None:
     return None
 
 
+def parse_persons(value: Any) -> tuple[str, ...]:
+    """Parse a comma/semicolon separated person list.
+
+    Names are stripped, empty entries ignored and duplicates removed
+    case-insensitively while keeping the first spelling.
+    """
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        raw_parts: list[Any] = re.split(r"[,;]", value)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        raw_parts = [item for item in value if item is not None]
+    else:
+        raw_parts = [value]
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in raw_parts:
+        person = str(raw).strip()
+        if not person:
+            continue
+        key = person.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(person)
+    return tuple(result)
+
+
 @dataclass(frozen=True)
 class PersonPresence:
     person: str
@@ -66,16 +94,27 @@ def evaluate_presence(
     now: datetime,
     events: Iterable[AbsenceEvent],
     school_holiday_check: Callable[[date], bool],
+    persons: Iterable[str] | None = None,
 ) -> dict[str, PersonPresence]:
     """Evaluate current presence per person from tagged calendar events.
 
     A person counts as absent when at least one event is active
     (start <= now < end) and not suppressed by the school-holiday rule.
-    Every person appearing in *events* is returned, even when present.
+    Every person appearing in *events* or configured in *persons* is
+    returned, even when present.
     """
     holiday = bool(school_holiday_check(now.date()))
     display_names: dict[str, str] = {}
     active_events: dict[str, list[AbsenceEvent]] = {}
+
+    if persons is not None:
+        for name in persons:
+            person = str(name).strip()
+            if not person:
+                continue
+            key = person.casefold()
+            display_names.setdefault(key, person)
+            active_events.setdefault(key, [])
 
     for event in events:
         person = (event.person or "").strip()

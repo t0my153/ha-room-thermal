@@ -12,6 +12,7 @@ from presence import (  # noqa: E402
     all_absences,
     evaluate_presence,
     parse_event_title,
+    parse_persons,
 )
 
 NOW = datetime(2026, 5, 12, 10, 0, tzinfo=timezone.utc)
@@ -137,6 +138,32 @@ def test_holiday_check_only_suppresses_school_tag():
     assert result["Person A"].absent is False
 
 
+def test_parse_persons_splits_strips_and_dedupes():
+    assert parse_persons("Person A, Person B; person a ,, ") == ("Person A", "Person B")
+    assert parse_persons("") == ()
+    assert parse_persons(None) == ()
+    assert parse_persons(["Person A", "person a", " ", "Person B"]) == (
+        "Person A",
+        "Person B",
+    )
+
+
+def test_configured_persons_always_included():
+    events = [_event("Person A")]
+    result = evaluate_presence(NOW, events, _no_holiday, persons=("Person B",))
+    assert list(result) == ["Person A", "Person B"]
+    assert result["Person A"].absent is True
+    assert result["Person B"].absent is False
+    assert result["Person B"].tags == ()
+
+
+def test_configured_person_merges_with_event_case_insensitively():
+    events = [_event("person a")]
+    result = evaluate_presence(NOW, events, _no_holiday, persons=("Person A",))
+    assert list(result) == ["Person A"]
+    assert result["Person A"].absent is True
+
+
 if __name__ == "__main__":
     test_parse_event_title_variants()
     test_parse_event_title_rejects_unknown_or_empty()
@@ -149,4 +176,7 @@ if __name__ == "__main__":
     test_case_insensitive_grouping_keeps_first_spelling_and_sorted_order()
     test_all_absences()
     test_holiday_check_only_suppresses_school_tag()
+    test_parse_persons_splits_strips_and_dedupes()
+    test_configured_persons_always_included()
+    test_configured_person_merges_with_event_case_insensitively()
     print("presence tests ok")

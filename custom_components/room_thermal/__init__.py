@@ -30,6 +30,7 @@ from .const import (
 from .child_lock import ChildLockGuard, _as_entity_list
 from .control import parse_hhmm
 from .coordinator import RoomThermalCoordinator, get_house_config
+from .presence_coordinator import HousePresenceCoordinator, presence_data_key
 
 PLATFORMS = ["sensor", "climate", "number", "switch", "binary_sensor"]
 _LOGGER = logging.getLogger(__name__)
@@ -113,6 +114,8 @@ def _matching_coordinators(hass: HomeAssistant, call: ServiceCall) -> list[RoomT
     room = call.data.get("room")
     out: list[RoomThermalCoordinator] = []
     for eid, coordinator in hass.data.get(DOMAIN, {}).items():
+        if not isinstance(coordinator, RoomThermalCoordinator):
+            continue
         if entry_id and eid != entry_id:
             continue
         if room and coordinator.room_name.casefold() != str(room).casefold():
@@ -129,6 +132,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         room = call.data.get("room")
         coordinators: dict[str, RoomThermalCoordinator] = hass.data.get(DOMAIN, {})
         for eid, coordinator in coordinators.items():
+            if not isinstance(coordinator, RoomThermalCoordinator):
+                continue
             if entry_id and eid != entry_id:
                 continue
             if room and coordinator.room_name.casefold() != str(room).casefold():
@@ -144,6 +149,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         reset = bool(call.data.get("reset", False))
         coordinators: dict[str, RoomThermalCoordinator] = hass.data.get(DOMAIN, {})
         for eid, coordinator in coordinators.items():
+            if not isinstance(coordinator, RoomThermalCoordinator):
+                continue
             if entry_id and eid != entry_id:
                 continue
             if room and coordinator.room_name.casefold() != str(room).casefold():
@@ -215,6 +222,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
     kind = entry.data.get(CONF_KIND)
     if kind == CONF_KIND_HOUSE:
+        presence_coordinator = HousePresenceCoordinator(hass, entry)
+        await presence_coordinator.async_config_entry_first_refresh()
+        hass.data[DOMAIN][presence_data_key(entry.entry_id)] = presence_coordinator
         entry.async_on_unload(entry.add_update_listener(_async_update_listener))
         await hass.config_entries.async_forward_entry_setups(entry, ["binary_sensor"])
         return True
@@ -268,6 +278,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     elif entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
         await hass.config_entries.async_unload_platforms(entry, ["binary_sensor"])
+        hass.data.get(DOMAIN, {}).pop(presence_data_key(entry.entry_id), None)
     return True
 
 
