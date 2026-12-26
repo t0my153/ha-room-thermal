@@ -112,4 +112,13 @@ class RoomThermalClimate(CoordinatorEntity[RoomThermalCoordinator], ClimateEntit
             "valve_position": d.get("valve_position"),
             "health": d.get("health"),
             "health_reasons": d.get("health_reasons"),
+            "presence_shadow_mode": d.get("presence_shadow_mode"),
+            "presence_shadow_target": d.get("presence_shadow_target"),
+            "shadow_reason": d.get("shadow_reason"),
+            "room_person_absent": d.get("room_person_absent"),
+            "presence_person": d.get("presence_person"),
+            "house_absent": d.get("house_absent"),
+            "haus_modus": d.get("haus_modus"),
+            "absent_temp": d.get("absent_temp"),
+            "night_temp": d.get("night_temp"),
         }
