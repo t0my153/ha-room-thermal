@@ -42,6 +42,8 @@ from .const import (
     CONF_SCHEDULE_WEEKEND_END,
     CONF_PREHEAT_ENABLED,
     CONF_WRITE_SCRIPT,
+    CONF_PRESENCE_PERSON,
+    CONF_PRESENCE_PERSONS,
     DEFAULT_BACKFILL_DAYS,
     DEFAULT_SAFETY_MARGIN,
     DEFAULT_MAX_LEAD_MIN,
@@ -78,8 +80,18 @@ from .control import (
     switch_decision,
 )
 from .model import RoomModel
+from .presence import (
+    HOUSE_MODE_ENTITY,
+    normalize_haus_modus,
+    parse_persons,
+    resolve_room_person,
+    room_person_absent,
+)
+from .presence_coordinator import HousePresenceCoordinator
+from .shadow import compute_shadow_target
 
 _LOGGER = logging.getLogger(__name__)
+_UNSET = object()
 
 
 def get_house_config(hass: HomeAssistant) -> dict[str, Any]:
@@ -250,6 +262,18 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_set_eco(self, value: float) -> None:
         self._setpoints["eco_temp"] = round(max(5.0, min(30.0, float(value))), 1)
+        self._save_setpoints()
+        await self.async_request_refresh()
+
+    async def async_set_absent(self, value: float) -> None:
+        """Store the shadow-only absent daytime target; never feeds control."""
+        self._setpoints["absent_temp"] = round(max(5.0, min(30.0, float(value))), 1)
+        self._save_setpoints()
+        await self.async_request_refresh()
+
+    async def async_set_night(self, value: float) -> None:
+        """Store the shadow-only night target; never feeds control."""
+        self._setpoints["night_temp"] = round(max(5.0, min(30.0, float(value))), 1)
         self._save_setpoints()
         await self.async_request_refresh()
 
@@ -727,6 +751,103 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return accepted
 
+    def _house_presence_snapshot(self) -> dict[str, Any]:
+        for value in (self.hass.data.get(DOMAIN) or {}).values():
+            if isinstance(value, HousePresenceCoordinator):
+                return value.data if isinstance(value.data, dict) else {}
+        return {}
+
+    def _resolve_presence_person(self, snapshot: dict[str, Any]) -> str | None:
+        configured_raw = snapshot.get("configured_persons") if snapshot else None
+        if configured_raw:
+            configured = parse_persons(configured_raw)
+        else:
+            configured = parse_persons(
+                get_house_config(self.hass).get(CONF_PRESENCE_PERSONS)
+            )
+        return resolve_room_person(
+            self.config.get(CONF_PRESENCE_PERSON),
+            [self.room_name, getattr(self.entry, "title", None)],
+            configured,
+        )
+
+    def _shadow_fields(
+        self,
+        *,
+        comfort_window_active: bool | None = None,
+        boost_active: bool | None = None,
+        override_mode: Any = _UNSET,
+        now_ts: float | None = None,
+    ) -> dict[str, Any]:
+        """Read-only presence/shadow target proposal; never feeds control or writes."""
+        if now_ts is None:
+            now_ts = dt_util.utcnow().timestamp()
+        if comfort_window_active is None:
+            local_now = dt_util.now()
+            now_min = local_now.hour * 60 + local_now.minute
+            weekday = local_now.weekday()
+            schedule = self.schedule_minutes()
+            if weekday >= 5:
+                window_start = schedule["weekend_start"]
+                window_end = schedule["weekend_end"]
+            else:
+                window_start = schedule["weekday_start"]
+                window_end = schedule["weekday_end"]
+            comfort_window_active = in_window(now_min, window_start, window_end)
+        if boost_active is None:
+            boost_until = self._setpoints.get("boost_until")
+            try:
+                boost_active = bool(boost_until and now_ts < float(boost_until))
+            except (TypeError, ValueError):
+                boost_active = False
+        if override_mode is _UNSET:
+            override_mode = self._setpoints.get("override_mode")
+        snapshot = self._house_presence_snapshot()
+        house_absent = bool(snapshot.get("house_absent", False))
+        mode_state = self.hass.states.get(HOUSE_MODE_ENTITY)
+        haus_modus = normalize_haus_modus(
+            mode_state.state if mode_state is not None else None
+        )
+        person = self._resolve_presence_person(snapshot)
+        person_absent = room_person_absent(snapshot, person)
+        comfort_temp = float(self._setpoints.get("comfort_temp", DEFAULT_COMFORT_TEMP))
+        eco_temp = float(self._setpoints.get("eco_temp", DEFAULT_ECO_TEMP))
+        raw_absent = self._setpoints.get("absent_temp")
+        raw_night = self._setpoints.get("night_temp")
+
+        def _effective(value: Any) -> float:
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return round(eco_temp, 1)
+            if not math.isfinite(number):
+                return round(eco_temp, 1)
+            return round(number, 1)
+
+        result = compute_shadow_target(
+            boost_active=bool(boost_active),
+            override_mode=override_mode if isinstance(override_mode, str) else None,
+            haus_modus=haus_modus,
+            house_absent=house_absent,
+            room_person_absent=person_absent,
+            comfort_window_active=bool(comfort_window_active),
+            comfort_temp=comfort_temp,
+            eco_temp=eco_temp,
+            absent_temp=raw_absent,
+            night_temp=raw_night,
+        )
+        return {
+            "shadow_reason": result.reason,
+            "presence_shadow_mode": result.mode,
+            "presence_shadow_target": round(float(result.target), 1),
+            "room_person_absent": bool(person_absent),
+            "presence_person": person,
+            "house_absent": house_absent,
+            "haus_modus": haus_modus,
+            "absent_temp": _effective(raw_absent),
+            "night_temp": _effective(raw_night),
+        }
+
     def _idle_control_data(self) -> dict[str, Any]:
         """Control/schedule fields for early-return payloads without a reading."""
         local_now = dt_util.now()
@@ -739,13 +860,14 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             window_start = schedule["weekday_start"]
             window_end = schedule["weekday_end"]
+        comfort_window_active = in_window(now_min, window_start, window_end)
         enabled = self.control_enabled
         return {
             "control_enabled": enabled,
             "control_active": enabled,
             "shadow_mode": not enabled,
             "control_target": None,
-            "comfort_window_active": in_window(now_min, window_start, window_end),
+            "comfort_window_active": comfort_window_active,
             "next_comfort_start_min": next_window_start_min(
                 now_min,
                 weekday,
@@ -762,6 +884,10 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "control_last_target": self._control_last_target,
             "control_last_message": self._control_last_message,
             "heat_demand": bool(self._setpoints.get("heat_demand", False)),
+            **self._shadow_fields(
+                comfort_window_active=comfort_window_active,
+                now_ts=dt_util.utcnow().timestamp(),
+            ),
         }
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -1250,6 +1376,12 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "control_last_target": self._control_last_target,
                 "control_last_message": self._control_last_message,
                 "heat_demand": heat_demand,
+                **self._shadow_fields(
+                    comfort_window_active=comfort_window_active,
+                    boost_active=boost_active,
+                    override_mode=override_mode,
+                    now_ts=now_ts,
+                ),
             }
         )
         self._store.async_delay_save(self.model.to_dict, 30)

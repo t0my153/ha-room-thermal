@@ -26,6 +26,8 @@ async def async_setup_entry(
         [
             RoomThermalNumber(coordinator, entry, "comfort_temp", "Komforttemperatur"),
             RoomThermalNumber(coordinator, entry, "eco_temp", "Eco-Temperatur"),
+            RoomThermalNumber(coordinator, entry, "absent_temp", "Abwesenheitstemperatur"),
+            RoomThermalNumber(coordinator, entry, "night_temp", "Nachttemperatur"),
         ]
     )
 
@@ -64,5 +66,9 @@ class RoomThermalNumber(CoordinatorEntity[RoomThermalCoordinator], NumberEntity)
     async def async_set_native_value(self, value: float) -> None:
         if self._key == "comfort_temp":
             await self.coordinator.async_set_comfort(value)
+        elif self._key == "absent_temp":
+            await self.coordinator.async_set_absent(value)
+        elif self._key == "night_temp":
+            await self.coordinator.async_set_night(value)
         else:
             await self.coordinator.async_set_eco(value)

@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_KIND, CONF_KIND_HOUSE, DOMAIN, NAME
 from .coordinator import RoomThermalCoordinator
+from .presence import DEFAULT_HAUS_MODUS
 from .presence_coordinator import HousePresenceCoordinator, presence_data_key
 
 
@@ -163,4 +164,9 @@ class HousePresenceBinarySensor(
             "school_holiday": bool(data.get("school_holiday", False)),
             "calendar_entity": data.get("calendar_entity"),
             "configured_persons": list(data.get("configured_persons") or []),
+            "haus_modus": data.get("haus_modus", DEFAULT_HAUS_MODUS),
+            "expected_abwesend": bool(data.get("expected_abwesend", False)),
+            "house_absent_matches_haus_modus": bool(
+                data.get("house_absent_matches_haus_modus", False)
+            ),
         }

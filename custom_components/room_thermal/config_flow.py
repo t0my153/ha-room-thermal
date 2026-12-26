@@ -40,6 +40,7 @@ from .const import (
     CONF_WRITE_SCRIPT,
     CONF_PRESENCE_CALENDAR,
     CONF_PRESENCE_PERSONS,
+    CONF_PRESENCE_PERSON,
     DEFAULT_SAFETY_MARGIN,
     DEFAULT_MAX_LEAD_MIN,
     DEFAULT_SENSOR_MAX_AGE_MIN,
@@ -246,6 +247,11 @@ def _room_schema(defaults: dict[str, Any], include_name: bool = True) -> vol.Sch
             default=str(defaults.get(CONF_WRITE_SCRIPT) or DEFAULT_WRITE_SCRIPT),
         )
     ] = selector.TextSelector()
+    presence_person = _clean_optional(defaults.get(CONF_PRESENCE_PERSON))
+    person_kwargs: dict[str, Any] = {}
+    if presence_person:
+        person_kwargs["description"] = {"suggested_value": presence_person}
+    fields[vol.Optional(CONF_PRESENCE_PERSON, **person_kwargs)] = selector.TextSelector()
     return vol.Schema(fields)
 
 
@@ -348,6 +354,9 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         ),
                         CONF_WRITE_SCRIPT: _clean_optional(user_input.get(CONF_WRITE_SCRIPT))
                         or DEFAULT_WRITE_SCRIPT,
+                        CONF_PRESENCE_PERSON: _clean_optional(
+                            user_input.get(CONF_PRESENCE_PERSON)
+                        ),
                     },
                 )
         return self.async_show_form(
@@ -415,6 +424,9 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
                         ),
                         CONF_WRITE_SCRIPT: _clean_optional(user_input.get(CONF_WRITE_SCRIPT))
                         or DEFAULT_WRITE_SCRIPT,
+                        CONF_PRESENCE_PERSON: _clean_optional(
+                            user_input.get(CONF_PRESENCE_PERSON)
+                        ),
                     }
                 )
         schema = _house_schema(cfg) if is_house else _room_schema(cfg, include_name=False)

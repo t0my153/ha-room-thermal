@@ -14,6 +14,10 @@ ABSENCE_TAG_WORK = "Arbeit"
 ABSENCE_TAG_SCHOOL = "Schule"
 ABSENCE_TAGS: tuple[str, ...] = (ABSENCE_TAG_WORK, ABSENCE_TAG_SCHOOL)
 
+HOUSE_MODE_ENTITY = "input_select.haus_modus"
+DEFAULT_HAUS_MODUS = "zuhause"
+_INVALID_HOUSE_MODES = {"", "unknown", "unavailable", "none"}
+
 _TITLE_RE = re.compile(
     r"^\s*(arbeit|schule)(?:\s*[:\-\u2013\u2014]\s*|\s+)(.+?)\s*$",
     re.IGNORECASE,
@@ -152,3 +156,68 @@ def all_absences(presences: Mapping[str, PersonPresence] | Iterable[PersonPresen
     else:
         items = list(presences)
     return bool(items) and all(item.absent for item in items)
+
+
+def normalize_haus_modus(value: Any) -> str:
+    """Return the normalized house mode; missing/invalid states fall back to 'zuhause'."""
+    if value is None:
+        return DEFAULT_HAUS_MODUS
+    mode = str(value).strip().casefold()
+    if mode in _INVALID_HOUSE_MODES:
+        return DEFAULT_HAUS_MODUS
+    return mode
+
+
+def house_mode_fields(house_absent: bool, haus_modus_value: Any) -> dict[str, Any]:
+    """Compare the calendar-derived house absence with input_select.haus_modus."""
+    haus_modus = normalize_haus_modus(haus_modus_value)
+    expected_abwesend = haus_modus == "abwesend"
+    return {
+        "haus_modus": haus_modus,
+        "expected_abwesend": expected_abwesend,
+        "house_absent_matches_haus_modus": bool(house_absent) == expected_abwesend,
+    }
+
+
+def resolve_room_person(
+    presence_person: Any,
+    room_names: Iterable[Any],
+    configured_persons: Iterable[str] | None,
+) -> str | None:
+    """Map a room to a configured house person.
+
+    An explicit presence_person option wins (canonicalized to the configured
+    spelling when possible). Otherwise room name/title is matched
+    case-insensitively against the configured house persons.
+    """
+    configured = parse_persons(configured_persons)
+    by_key = {person.casefold(): person for person in configured}
+    explicit = str(presence_person).strip() if presence_person not in (None, "") else ""
+    if explicit:
+        return by_key.get(explicit.casefold(), explicit)
+    for raw_name in room_names or ():
+        if raw_name in (None, ""):
+            continue
+        key = str(raw_name).strip().casefold()
+        if key and key in by_key:
+            return by_key[key]
+    return None
+
+
+def room_person_absent(snapshot: Mapping[str, Any] | None, person: str | None) -> bool:
+    """Return whether the mapped room person is absent in the house snapshot."""
+    if not person or not isinstance(snapshot, Mapping):
+        return False
+    persons = snapshot.get("persons")
+    if not isinstance(persons, Mapping):
+        return False
+    key = str(person).strip().casefold()
+    if not key:
+        return False
+    for name, info in persons.items():
+        if str(name).strip().casefold() != key:
+            continue
+        if isinstance(info, Mapping):
+            return bool(info.get("absent"))
+        return bool(getattr(info, "absent", False))
+    return False

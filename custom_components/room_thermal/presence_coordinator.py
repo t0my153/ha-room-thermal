@@ -13,7 +13,14 @@ from homeassistant.util import dt as dt_util
 from .calendar_adapter import fetch_calendar_events
 from .const import CONF_PRESENCE_CALENDAR, CONF_PRESENCE_PERSONS, DOMAIN
 from .hessen_holidays import is_school_holiday
-from .presence import evaluate_presence, parse_persons
+from .presence import (
+    DEFAULT_HAUS_MODUS,
+    HOUSE_MODE_ENTITY,
+    evaluate_presence,
+    house_mode_fields,
+    normalize_haus_modus,
+    parse_persons,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,14 +35,22 @@ def presence_data_key(entry_id: str) -> str:
 def _empty_snapshot(
     calendar_entity: str | None,
     configured_persons: tuple[str, ...],
+    haus_modus: str = DEFAULT_HAUS_MODUS,
 ) -> dict[str, Any]:
-    return {
+    snapshot = {
         "persons": {},
         "house_absent": False,
         "school_holiday": False,
         "calendar_entity": calendar_entity,
         "configured_persons": list(configured_persons),
     }
+    snapshot.update(house_mode_fields(False, haus_modus))
+    return snapshot
+
+
+def _current_haus_modus(hass: HomeAssistant) -> str:
+    state = hass.states.get(HOUSE_MODE_ENTITY)
+    return normalize_haus_modus(state.state if state is not None else None)
 
 
 class HousePresenceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -56,11 +71,14 @@ class HousePresenceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=f"{DOMAIN} presence",
             update_interval=PRESENCE_UPDATE_INTERVAL,
         )
-        self.data = _empty_snapshot(self.calendar_entity, self.persons)
+        self.data = _empty_snapshot(
+            self.calendar_entity, self.persons, _current_haus_modus(hass)
+        )
 
     async def _async_update_data(self) -> dict[str, Any]:
+        haus_modus = _current_haus_modus(self.hass)
         if not self.calendar_entity:
-            return _empty_snapshot(self.calendar_entity, self.persons)
+            return _empty_snapshot(self.calendar_entity, self.persons, haus_modus)
         try:
             now = dt_util.now()
             tzinfo = now.tzinfo or timezone.utc
@@ -93,15 +111,17 @@ class HousePresenceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             house_absent = bool(configured) and all(
                 presence is not None and presence.absent for presence in configured
             )
-            return {
+            snapshot = {
                 "persons": persons_map,
                 "house_absent": bool(house_absent),
                 "school_holiday": holiday,
                 "calendar_entity": self.calendar_entity,
                 "configured_persons": list(self.persons),
             }
+            snapshot.update(house_mode_fields(house_absent, haus_modus))
+            return snapshot
         except Exception as err:  # noqa: BLE001 - keep shadow sensor alive
             _LOGGER.debug(
                 "Presence update failed for %s: %s", self.calendar_entity, err
             )
-            return _empty_snapshot(self.calendar_entity, self.persons)
+            return _empty_snapshot(self.calendar_entity, self.persons, haus_modus)
