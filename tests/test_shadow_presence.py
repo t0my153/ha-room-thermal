@@ -44,47 +44,47 @@ def test_house_mode_comparison():
 
 
 def test_room_person_mapping_explicit_and_room_name_fallback():
-    persons = ("Thomas", "Mascha", "Nele", "Jakob")
-    assert resolve_room_person(None, ["Nele"], persons) == "Nele"
-    assert resolve_room_person("", ["jakob"], persons) == "Jakob"
-    assert resolve_room_person(None, ["Wohnzimmer"], persons) is None
-    assert resolve_room_person("nele", ["Kinderzimmer"], persons) == "Nele"
-    assert resolve_room_person("Gast", ["Nele"], persons) == "Gast"
+    persons = ("Person A", "Person B", "Person C", "Person D")
+    assert resolve_room_person(None, ["Person C"], persons) == "Person C"
+    assert resolve_room_person("", ["person d"], persons) == "Person D"
+    assert resolve_room_person(None, ["Raum X"], persons) is None
+    assert resolve_room_person("person c", ["Raum Y"], persons) == "Person C"
+    assert resolve_room_person("Gast", ["Person C"], persons) == "Gast"
     # Explicit option wins over a matching room name.
-    assert resolve_room_person("Jakob", ["Nele"], persons) == "Jakob"
+    assert resolve_room_person("Person D", ["Person C"], persons) == "Person D"
 
 
 def test_room_person_absent_from_snapshot():
     snapshot = {
         "persons": {
-            "Nele": {"absent": True, "tags": ["Schule"]},
-            "Jakob": {"absent": False, "tags": []},
+            "Person C": {"absent": True, "tags": ["Schule"]},
+            "Person D": {"absent": False, "tags": []},
         },
         "house_absent": False,
     }
-    assert room_person_absent(snapshot, "Nele") is True
-    assert room_person_absent(snapshot, "nele") is True
-    assert room_person_absent(snapshot, "Jakob") is False
-    assert room_person_absent(snapshot, "Thomas") is False
+    assert room_person_absent(snapshot, "Person C") is True
+    assert room_person_absent(snapshot, "person c") is True
+    assert room_person_absent(snapshot, "Person D") is False
+    assert room_person_absent(snapshot, "Person A") is False
     assert room_person_absent(snapshot, None) is False
-    assert room_person_absent(None, "Nele") is False
-    assert room_person_absent({}, "Nele") is False
+    assert room_person_absent(None, "Person C") is False
+    assert room_person_absent({}, "Person C") is False
 
 
 def test_school_holiday_suppresses_school_mapping_for_room_person():
     now = datetime(2026, 5, 12, 10, 0, tzinfo=timezone.utc)
     start = datetime(2026, 5, 12, 8, 0, tzinfo=timezone.utc)
     end = datetime(2026, 5, 12, 16, 0, tzinfo=timezone.utc)
-    events = [AbsenceEvent("Nele", ABSENCE_TAG_SCHOOL, start, end)]
-    persons = ("Nele", "Jakob")
+    events = [AbsenceEvent("Person C", ABSENCE_TAG_SCHOOL, start, end)]
+    persons = ("Person C", "Person D")
 
     school_day = evaluate_presence(now, events, lambda _d: False, persons=persons)
     holiday = evaluate_presence(now, events, lambda _d: True, persons=persons)
     assert room_person_absent(
-        {"persons": {p: {"absent": v.absent} for p, v in school_day.items()}}, "Nele"
+        {"persons": {p: {"absent": v.absent} for p, v in school_day.items()}}, "Person C"
     ) is True
     assert room_person_absent(
-        {"persons": {p: {"absent": v.absent} for p, v in holiday.items()}}, "Nele"
+        {"persons": {p: {"absent": v.absent} for p, v in holiday.items()}}, "Person C"
     ) is False
 
 
