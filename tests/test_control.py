@@ -136,6 +136,13 @@ def test_switch_decision_failsafe():
     assert switch_decision(True, 10.0, None, True, 1001.0) is False
 
 
+def test_switch_decision_passive():
+    # Control off means passive EG: keep the ceiling circuit hydraulically open.
+    assert switch_decision(True, 10.0, None, False, 1001.0, passive=True) is True
+    assert switch_decision(False, 25.0, 20.0, False, 1001.0, passive=True) is True
+    assert switch_decision(False, None, None, True, 1001.0, passive=True) is True
+
+
 def test_demand_decision_hysteresis():
     # Off -> on below target - 0.6 K.
     assert demand_decision(19.6, 20.0, False, True) is False
@@ -169,6 +176,7 @@ if __name__ == "__main__":
     test_switch_decision_hysteresis()
     test_switch_decision_min_runtimes()
     test_switch_decision_failsafe()
+    test_switch_decision_passive()
     test_demand_decision_hysteresis()
     test_demand_decision_not_allowed()
     print("ALL CONTROL TESTS PASSED")

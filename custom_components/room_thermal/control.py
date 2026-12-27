@@ -106,6 +106,7 @@ def switch_decision(
     min_on_seconds: float = SWITCH_MIN_ON_SECONDS,
     min_off_seconds: float = SWITCH_MIN_OFF_SECONDS,
     tolerance: float = TARGET_TOLERANCE,
+    passive: bool = False,
 ) -> bool:
     """Decide the ceiling-heating switch state with hysteresis and min runtimes.
 
@@ -114,7 +115,11 @@ def switch_decision(
     * Minimum on/off times are honoured for normal control decisions only.
     * allow=False (control disabled, health red, no target) forces the switch off
       as a fail-safe and bypasses the minimum runtimes.
+    * passive=True keeps the circuit hydraulically open while control is off,
+      so the ceiling can absorb heat from other rooms without creating demand.
     """
+    if passive:
+        return True
     if not allow:
         return False
     if temp is None or target is None:

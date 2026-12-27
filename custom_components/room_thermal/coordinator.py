@@ -1312,6 +1312,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 min_on_seconds=SWITCH_MIN_ON_SECONDS,
                 min_off_seconds=SWITCH_MIN_OFF_SECONDS,
                 tolerance=TARGET_TOLERANCE,
+                passive=not control_enabled,
             )
             if desired_on != switch_on:
                 last = self._last_writes.get(heater_switch_id)
