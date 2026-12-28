@@ -33,6 +33,9 @@ Heizungsentitäten. Ab v0.6.0 kann die TRV-Steuerung pro Raum über den Switch
   Child Lock auf `off` wechselt – ohne Timer oder Polling
 - **Custom-UI-Karte** (ab v0.8.0): eigenes Thermostat-Widget ohne natives
   Home-Assistant-Thermostat (IST, SOLL, Ventil %, ±1 °C, Boost-Restzeit)
+- **Anlagenmodell read-only** (ab v0.10.0): berechnet erwarteten Kesselmodus/
+  -sollwert und Pumpenzustand aus Raum-Heizbedarf, Warmwasser und Vorlauf und
+  vergleicht sie nur lesend mit dem Ist-Zustand
 
 ## Sensoren je Raum
 
@@ -116,6 +119,10 @@ bleibt das Setup unberührt.
 4. Zuerst **Haus / Aussentemperatur** anlegen:
    - Außentemperatur-Sensor
    - Sicherheitszuschlag für die Vorlaufzeit in Minuten (Standard 10)
+   - Anlagenmodell (optional, Standardwerte passen zur bestehenden Anlage):
+     Kessel-Klima-Entität, Vorlauf-Sensor, Warmwasser-Sensor, Pumpenschalter,
+     Hydraulik-Sensor, Kessel-Sollwerte bei Bedarf/ohne Bedarf,
+     Warmwasser-Schwelle sowie Ein/Aus-Schwellen der Pumpe
 5. Danach je Raum **Raum hinzufügen**:
    - Raumname
    - Klima-Entitäten (Pflicht; mehrere TRVs pro Raum möglich)
@@ -179,6 +186,24 @@ Automationen.
   `control_target`, `comfort_window_active`, `preheat_active`,
   `next_comfort_start_min`.
 
+## Anlagenmodell (v0.10.0)
+
+Rein lesendes Modell ohne Service-Aufrufe und ohne Schreibzugriff auf
+Heizungs-Entitäten:
+
+- Erwarteter Kessel: bei Raum-Heizbedarf `auto` mit Bedarfs-Sollwert (21 °C);
+  ohne Bedarf `auto` mit Leerlauf-Sollwert (15 °C), außer Warmwasser ist
+  mindestens auf der Schwelle (48 °C) → `off`.
+- Erwartete Pumpe: aus, wenn Hydraulik geschlossen; sonst ein oberhalb der
+  Einschaltschwelle (29,9 °C), aus unterhalb der Ausschaltschwelle (29,0 °C);
+  im Totband bleibt der Ist-Zustand (Hold) erhalten.
+- Sensor `sensor.raum_thermik_anlagenmodell`: `ok` oder `abweichung` mit
+  Attributen für Bedarf, Räume mit Heizbedarf/Boost, erwartete und tatsächliche
+  Kessel-/Pumpenwerte, Hydraulik, Vorlauf, Warmwasser und Schwelle.
+- Binary Sensor `binary_sensor.raum_thermik_anlagenabweichung` meldet
+  Abweichungen; Aktualisierung ereignisgesteuert bei Zustandsänderungen der
+  Anlagen-Entitäten und Heizbedarfs-Ereignissen, zusätzlich 5-min-Fallback.
+
 ## Grenzen
 
 - Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder
@@ -194,6 +219,7 @@ Automationen.
 ```bash
 python3 tests/test_model.py
 python3 tests/test_control.py
+python3 tests/test_plant_model.py
 python3 -m py_compile custom_components/room_thermal/*.py
 ```
 
@@ -203,6 +229,7 @@ Projektstruktur:
 custom_components/room_thermal/   Integration
 tests/test_model.py               Offline-Tests des Lernmodells
 tests/test_control.py             Offline-Tests für Zeitplan/Vorheizen
+tests/test_plant_model.py         Offline-Tests für das Anlagenmodell
 lovelace/room_thermal_view.yaml   Beispiel-Dashboard
 ```
 

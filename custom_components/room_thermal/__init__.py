@@ -30,6 +30,7 @@ from .const import (
 from .child_lock import ChildLockGuard, _as_entity_list
 from .control import parse_hhmm
 from .coordinator import RoomThermalCoordinator, get_house_config
+from .plant_coordinator import HousePlantCoordinator, plant_data_key
 from .presence_coordinator import HousePresenceCoordinator, presence_data_key
 
 PLATFORMS = ["sensor", "climate", "number", "switch", "binary_sensor"]
@@ -225,8 +226,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         presence_coordinator = HousePresenceCoordinator(hass, entry)
         await presence_coordinator.async_config_entry_first_refresh()
         hass.data[DOMAIN][presence_data_key(entry.entry_id)] = presence_coordinator
+        plant_coordinator = HousePlantCoordinator(hass, entry)
+        await plant_coordinator.async_config_entry_first_refresh()
+        hass.data[DOMAIN][plant_data_key(entry.entry_id)] = plant_coordinator
+        entry.async_on_unload(plant_coordinator.async_setup_listeners())
         entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-        await hass.config_entries.async_forward_entry_setups(entry, ["binary_sensor"])
+        await hass.config_entries.async_forward_entry_setups(
+            entry, ["sensor", "binary_sensor"]
+        )
         return True
 
     config = {**entry.data, **entry.options}
@@ -277,8 +284,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     elif entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
-        await hass.config_entries.async_unload_platforms(entry, ["binary_sensor"])
+        await hass.config_entries.async_unload_platforms(
+            entry, ["sensor", "binary_sensor"]
+        )
         hass.data.get(DOMAIN, {}).pop(presence_data_key(entry.entry_id), None)
+        hass.data.get(DOMAIN, {}).pop(plant_data_key(entry.entry_id), None)
     return True
 
 
@@ -288,5 +298,6 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
         for other in hass.config_entries.async_entries(DOMAIN):
             if other.entry_id != entry.entry_id and other.data.get(CONF_KIND) == CONF_KIND_ROOM:
                 hass.async_create_task(hass.config_entries.async_reload(other.entry_id))
+        await hass.config_entries.async_reload(entry.entry_id)
     else:
         await hass.config_entries.async_reload(entry.entry_id)

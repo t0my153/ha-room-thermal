@@ -18,7 +18,17 @@
           "influx_url": "InfluxDB-URL",
           "influx_db": "InfluxDB-Datenbank",
           "influx_user": "InfluxDB-Benutzer (optional)",
-          "influx_password": "InfluxDB-Passwort (optional)"
+          "influx_password": "InfluxDB-Passwort (optional)",
+          "plant_boiler_climate": "Kessel-Klima-Entitaet",
+          "plant_flow_sensor": "Vorlauftemperatur-Sensor",
+          "plant_ww_sensor": "Warmwasser-Speichertemperatur-Sensor",
+          "plant_pump_switch": "Umwaelzpumpen-Schalter",
+          "plant_hydraulic_sensor": "Hydraulik-offen-Sensor",
+          "plant_boiler_demand_target": "Kessel-Vorlaufsollwert bei Waermebedarf (Grad C)",
+          "plant_boiler_idle_target": "Kessel-Vorlaufsollwert ohne Bedarf (Grad C)",
+          "plant_ww_threshold": "Warmwasser-Schwelle fuer Kessel-Abschaltung (Grad C)",
+          "plant_pump_on_above": "Pumpe ein oberhalb Vorlauf (Grad C)",
+          "plant_pump_off_below": "Pumpe aus unterhalb Vorlauf (Grad C)"
         }
       },
       "room": {
@@ -85,7 +95,17 @@
           "schedule_weekend_end": "Komfortende Wochenende (HH:MM)",
           "preheat_enabled": "Vorheizen aktiv",
           "write_script": "Schreibskript (optional)",
-          "heater_switch": "Deckenheizungs-Schalter (optional)"
+          "heater_switch": "Deckenheizungs-Schalter (optional)",
+          "plant_boiler_climate": "Kessel-Klima-Entitaet",
+          "plant_flow_sensor": "Vorlauftemperatur-Sensor",
+          "plant_ww_sensor": "Warmwasser-Speichertemperatur-Sensor",
+          "plant_pump_switch": "Umwaelzpumpen-Schalter",
+          "plant_hydraulic_sensor": "Hydraulik-offen-Sensor",
+          "plant_boiler_demand_target": "Kessel-Vorlaufsollwert bei Waermebedarf (Grad C)",
+          "plant_boiler_idle_target": "Kessel-Vorlaufsollwert ohne Bedarf (Grad C)",
+          "plant_ww_threshold": "Warmwasser-Schwelle fuer Kessel-Abschaltung (Grad C)",
+          "plant_pump_on_above": "Pumpe ein oberhalb Vorlauf (Grad C)",
+          "plant_pump_off_below": "Pumpe aus unterhalb Vorlauf (Grad C)"
         }
       }
     }

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "room_thermal"
 NAME = "Raum-Thermik"
-VERSION = "0.9.1.2"
+VERSION = "0.10.0"
 
 CONF_KIND = "kind"
 CONF_KIND_HOUSE = "house"
@@ -39,6 +39,17 @@ CONF_WRITE_SCRIPT = "write_script"
 CONF_PRESENCE_CALENDAR = "presence_calendar"
 CONF_PRESENCE_PERSONS = "presence_persons"
 CONF_PRESENCE_PERSON = "presence_person"
+
+CONF_PLANT_BOILER_CLIMATE = "plant_boiler_climate"
+CONF_PLANT_FLOW_SENSOR = "plant_flow_sensor"
+CONF_PLANT_WW_SENSOR = "plant_ww_sensor"
+CONF_PLANT_PUMP_SWITCH = "plant_pump_switch"
+CONF_PLANT_HYDRAULIC_SENSOR = "plant_hydraulic_sensor"
+CONF_PLANT_BOILER_DEMAND_TARGET = "plant_boiler_demand_target"
+CONF_PLANT_BOILER_IDLE_TARGET = "plant_boiler_idle_target"
+CONF_PLANT_WW_THRESHOLD = "plant_ww_threshold"
+CONF_PLANT_PUMP_ON_ABOVE = "plant_pump_on_above"
+CONF_PLANT_PUMP_OFF_BELOW = "plant_pump_off_below"
 
 DEFAULT_SCHEDULE_WEEKDAY_START = "00:00"
 DEFAULT_SCHEDULE_WEEKDAY_END = "24:00"
@@ -76,3 +87,15 @@ MAX_CONTROL_TARGET = 25.0
 # v0.7.0 switch actuator (ceiling heating) defaults
 SWITCH_MIN_ON_SECONDS = 900
 SWITCH_MIN_OFF_SECONDS = 900
+
+# v0.10.0 read-only plant model defaults (match existing HA entities/hysteresis)
+DEFAULT_PLANT_BOILER_CLIMATE = "climate.e3_vitodens_200_04202_heizung"
+DEFAULT_PLANT_FLOW_SENSOR = "sensor.e3_vitodens_200_04202_vorlauftemperatur"
+DEFAULT_PLANT_WW_SENSOR = "sensor.e3_vitodens_200_04202_ww_speichertemperatur"
+DEFAULT_PLANT_PUMP_SWITCH = "switch.heizkreisverteiler_umwalzpumpe"
+DEFAULT_PLANT_HYDRAULIC_SENSOR = "binary_sensor.deckenheizung_hydraulisch_offen"
+DEFAULT_PLANT_BOILER_DEMAND_TARGET = 21.0
+DEFAULT_PLANT_BOILER_IDLE_TARGET = 15.0
+DEFAULT_PLANT_WW_THRESHOLD = 48.0
+DEFAULT_PLANT_PUMP_ON_ABOVE = 29.9
+DEFAULT_PLANT_PUMP_OFF_BELOW = 29.0

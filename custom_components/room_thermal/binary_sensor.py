@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -12,6 +15,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_KIND, CONF_KIND_HOUSE, DOMAIN, NAME
 from .coordinator import RoomThermalCoordinator
+from .plant_coordinator import HousePlantCoordinator, plant_data_key
+from .plant_model import STATE_DEVIATION
 from .presence import DEFAULT_HAUS_MODUS
 from .presence_coordinator import HousePresenceCoordinator, presence_data_key
 
@@ -38,6 +43,9 @@ async def async_setup_entry(
         presence = hass.data.get(DOMAIN, {}).get(presence_data_key(entry.entry_id))
         if isinstance(presence, HousePresenceCoordinator):
             entities.append(HousePresenceBinarySensor(presence, entry))
+        plant = hass.data.get(DOMAIN, {}).get(plant_data_key(entry.entry_id))
+        if isinstance(plant, HousePlantCoordinator):
+            entities.append(HousePlantDeviationBinarySensor(plant, entry))
         async_add_entities(entities)
         return
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
@@ -128,6 +136,47 @@ class HouseHeatDemandBinarySensor(BinarySensorEntity):
     @callback
     def _handle_demand_event(self, event: Any) -> None:
         self.async_write_ha_state()
+
+
+class HousePlantDeviationBinarySensor(
+    CoordinatorEntity[HousePlantCoordinator], BinarySensorEntity
+):
+    """Read-only: the plant model deviates from the actual boiler/pump state."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Anlagenabweichung"
+    _attr_icon = "mdi:alert-circle-outline"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(
+        self, coordinator: HousePlantCoordinator, entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_plant_deviation"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=NAME,
+            manufacturer=NAME,
+            model="Haus-Aggregat",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def is_on(self) -> bool:
+        return (self.coordinator.data or {}).get("state") == STATE_DEVIATION
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        return {
+            "deviations": list(data.get("deviations") or []),
+            "boiler_expected_mode": data.get("boiler_expected_mode"),
+            "boiler_actual_mode": data.get("boiler_actual_mode"),
+            "boiler_expected_target": data.get("boiler_expected_target"),
+            "boiler_actual_target": data.get("boiler_actual_target"),
+            "pump_expected": data.get("pump_expected"),
+            "pump_actual": data.get("pump_actual"),
+        }
 
 
 class HousePresenceBinarySensor(

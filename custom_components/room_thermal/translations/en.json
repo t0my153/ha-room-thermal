@@ -17,7 +17,17 @@
           "influx_url": "InfluxDB URL",
           "influx_db": "InfluxDB database",
           "influx_user": "InfluxDB username (optional)",
-          "influx_password": "InfluxDB password (optional)"
+          "influx_password": "InfluxDB password (optional)",
+          "plant_boiler_climate": "Boiler climate entity",
+          "plant_flow_sensor": "Flow temperature sensor",
+          "plant_ww_sensor": "Domestic hot water storage temperature sensor",
+          "plant_pump_switch": "Circulation pump switch",
+          "plant_hydraulic_sensor": "Hydraulic open sensor",
+          "plant_boiler_demand_target": "Boiler flow target with heat demand (C)",
+          "plant_boiler_idle_target": "Boiler flow target without demand (C)",
+          "plant_ww_threshold": "Domestic hot water threshold for boiler off (C)",
+          "plant_pump_on_above": "Pump on above flow (C)",
+          "plant_pump_off_below": "Pump off below flow (C)"
         }
       },
       "room": {
@@ -84,7 +94,17 @@
           "schedule_weekend_end": "Comfort end weekend (HH:MM)",
           "preheat_enabled": "Preheat enabled",
           "write_script": "Write script (optional)",
-          "heater_switch": "Ceiling heating switch (optional)"
+          "heater_switch": "Ceiling heating switch (optional)",
+          "plant_boiler_climate": "Boiler climate entity",
+          "plant_flow_sensor": "Flow temperature sensor",
+          "plant_ww_sensor": "Domestic hot water storage temperature sensor",
+          "plant_pump_switch": "Circulation pump switch",
+          "plant_hydraulic_sensor": "Hydraulic open sensor",
+          "plant_boiler_demand_target": "Boiler flow target with heat demand (C)",
+          "plant_boiler_idle_target": "Boiler flow target without demand (C)",
+          "plant_ww_threshold": "Domestic hot water threshold for boiler off (C)",
+          "plant_pump_on_above": "Pump on above flow (C)",
+          "plant_pump_off_below": "Pump off below flow (C)"
         }
       }
     }

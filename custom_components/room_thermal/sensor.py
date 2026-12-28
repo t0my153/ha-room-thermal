@@ -16,8 +16,10 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import CONF_KIND, CONF_KIND_HOUSE, DOMAIN, NAME
 from .coordinator import RoomThermalCoordinator
+from .plant_coordinator import HousePlantCoordinator, plant_data_key
+from .plant_model import STATE_DEVIATION, STATE_OK
 
 SENSORS: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
@@ -134,12 +136,51 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
+    if entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+        plant = hass.data.get(DOMAIN, {}).get(plant_data_key(entry.entry_id))
+        if isinstance(plant, HousePlantCoordinator):
+            async_add_entities([PlantModelSensor(plant, entry)])
+        return
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     if coordinator is None:
         return
     async_add_entities(
         RoomThermalSensor(coordinator, entry, description) for description in SENSORS
     )
+
+
+class PlantModelSensor(CoordinatorEntity[HousePlantCoordinator], SensorEntity):
+    """Read-only expected-vs-actual state of boiler and pump."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Anlagenmodell"
+    _attr_icon = "mdi:factory"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [STATE_OK, STATE_DEVIATION]
+
+    def __init__(
+        self, coordinator: HousePlantCoordinator, entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_plant_model"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=NAME,
+            manufacturer=NAME,
+            model="Haus-Aggregat",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def native_value(self) -> Any:
+        data = self.coordinator.data or {}
+        return data.get("state", STATE_DEVIATION)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = dict(self.coordinator.data or {})
+        data.pop("state", None)
+        return data
 
 
 class RoomThermalSensor(CoordinatorEntity[RoomThermalCoordinator], SensorEntity):

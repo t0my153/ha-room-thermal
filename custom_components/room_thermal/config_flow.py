@@ -41,6 +41,26 @@ from .const import (
     CONF_PRESENCE_CALENDAR,
     CONF_PRESENCE_PERSONS,
     CONF_PRESENCE_PERSON,
+    CONF_PLANT_BOILER_CLIMATE,
+    CONF_PLANT_FLOW_SENSOR,
+    CONF_PLANT_WW_SENSOR,
+    CONF_PLANT_PUMP_SWITCH,
+    CONF_PLANT_HYDRAULIC_SENSOR,
+    CONF_PLANT_BOILER_DEMAND_TARGET,
+    CONF_PLANT_BOILER_IDLE_TARGET,
+    CONF_PLANT_WW_THRESHOLD,
+    CONF_PLANT_PUMP_ON_ABOVE,
+    CONF_PLANT_PUMP_OFF_BELOW,
+    DEFAULT_PLANT_BOILER_CLIMATE,
+    DEFAULT_PLANT_FLOW_SENSOR,
+    DEFAULT_PLANT_WW_SENSOR,
+    DEFAULT_PLANT_PUMP_SWITCH,
+    DEFAULT_PLANT_HYDRAULIC_SENSOR,
+    DEFAULT_PLANT_BOILER_DEMAND_TARGET,
+    DEFAULT_PLANT_BOILER_IDLE_TARGET,
+    DEFAULT_PLANT_WW_THRESHOLD,
+    DEFAULT_PLANT_PUMP_ON_ABOVE,
+    DEFAULT_PLANT_PUMP_OFF_BELOW,
     DEFAULT_SAFETY_MARGIN,
     DEFAULT_MAX_LEAD_MIN,
     DEFAULT_SENSOR_MAX_AGE_MIN,
@@ -118,6 +138,41 @@ def _validate_schedule(user_input: dict[str, Any], errors: dict[str, str]) -> di
     return values
 
 
+PLANT_ENTITIES = (
+    (CONF_PLANT_BOILER_CLIMATE, ["climate"], DEFAULT_PLANT_BOILER_CLIMATE),
+    (CONF_PLANT_FLOW_SENSOR, ["sensor"], DEFAULT_PLANT_FLOW_SENSOR),
+    (CONF_PLANT_WW_SENSOR, ["sensor"], DEFAULT_PLANT_WW_SENSOR),
+    (CONF_PLANT_PUMP_SWITCH, ["switch"], DEFAULT_PLANT_PUMP_SWITCH),
+    (
+        CONF_PLANT_HYDRAULIC_SENSOR,
+        ["binary_sensor"],
+        DEFAULT_PLANT_HYDRAULIC_SENSOR,
+    ),
+)
+
+PLANT_NUMBERS = (
+    (CONF_PLANT_BOILER_DEMAND_TARGET, DEFAULT_PLANT_BOILER_DEMAND_TARGET, 5, 30, 0.5),
+    (CONF_PLANT_BOILER_IDLE_TARGET, DEFAULT_PLANT_BOILER_IDLE_TARGET, 5, 30, 0.5),
+    (CONF_PLANT_WW_THRESHOLD, DEFAULT_PLANT_WW_THRESHOLD, 30, 70, 1),
+    (CONF_PLANT_PUMP_ON_ABOVE, DEFAULT_PLANT_PUMP_ON_ABOVE, 10, 70, 0.1),
+    (CONF_PLANT_PUMP_OFF_BELOW, DEFAULT_PLANT_PUMP_OFF_BELOW, 10, 70, 0.1),
+)
+
+
+def _plant_house_values(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Plant-model options for house entries; defaults match the live HA setup."""
+    values: dict[str, Any] = {}
+    for key, _domains, default in PLANT_ENTITIES:
+        values[key] = _clean_optional(user_input.get(key)) or default
+    for key, default, _min, _max, _step in PLANT_NUMBERS:
+        raw = user_input.get(key, default)
+        try:
+            values[key] = float(raw) if raw not in (None, "") else float(default)
+        except (TypeError, ValueError):
+            values[key] = float(default)
+    return values
+
+
 def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
     outdoor = defaults.get(CONF_OUTDOOR_SENSOR)
     fields: dict[Any, Any] = {}
@@ -143,6 +198,21 @@ def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
     ] = selector.NumberSelector(
         selector.NumberSelectorConfig(min=0, max=120, step=1, mode="box", unit_of_measurement="min")
     )
+    for key, domains, default in PLANT_ENTITIES:
+        value = _clean_optional(defaults.get(key)) or default
+        fields[
+            vol.Optional(key, description={"suggested_value": value})
+        ] = _entity_selector(domains)
+    for key, default, min_value, max_value, step in PLANT_NUMBERS:
+        fields[
+            vol.Optional(
+                key, default=_default_number(defaults.get(key), default)
+            )
+        ] = selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=min_value, max=max_value, step=step, mode="box"
+            )
+        )
     for key, kind in (
         (CONF_INFLUX_URL, "url"),
         (CONF_INFLUX_DB, "text"),
@@ -307,6 +377,7 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_INFLUX_PASSWORD: _clean_optional(user_input.get(CONF_INFLUX_PASSWORD)),
                     CONF_PRESENCE_CALENDAR: _clean_optional(user_input.get(CONF_PRESENCE_CALENDAR)),
                     CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
+                    **_plant_house_values(user_input),
                 },
             )
         return self.async_show_form(step_id="house", data_schema=_house_schema({}))
@@ -380,17 +451,19 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             if is_house:
+                values = {
+                    CONF_OUTDOOR_SENSOR: user_input[CONF_OUTDOOR_SENSOR],
+                    CONF_SAFETY_MARGIN: float(user_input.get(CONF_SAFETY_MARGIN, DEFAULT_SAFETY_MARGIN)),
+                    CONF_INFLUX_URL: _clean_optional(user_input.get(CONF_INFLUX_URL)),
+                    CONF_INFLUX_DB: _clean_optional(user_input.get(CONF_INFLUX_DB)),
+                    CONF_INFLUX_USER: _clean_optional(user_input.get(CONF_INFLUX_USER)),
+                    CONF_INFLUX_PASSWORD: _clean_optional(user_input.get(CONF_INFLUX_PASSWORD)) or cfg.get(CONF_INFLUX_PASSWORD),
+                    CONF_PRESENCE_CALENDAR: _clean_optional(user_input.get(CONF_PRESENCE_CALENDAR)),
+                    CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
+                    **_plant_house_values(user_input),
+                }
                 return self.async_create_entry(
-                    data={
-                        CONF_OUTDOOR_SENSOR: user_input[CONF_OUTDOOR_SENSOR],
-                        CONF_SAFETY_MARGIN: float(user_input.get(CONF_SAFETY_MARGIN, DEFAULT_SAFETY_MARGIN)),
-                        CONF_INFLUX_URL: _clean_optional(user_input.get(CONF_INFLUX_URL)),
-                        CONF_INFLUX_DB: _clean_optional(user_input.get(CONF_INFLUX_DB)),
-                        CONF_INFLUX_USER: _clean_optional(user_input.get(CONF_INFLUX_USER)),
-                        CONF_INFLUX_PASSWORD: _clean_optional(user_input.get(CONF_INFLUX_PASSWORD)) or cfg.get(CONF_INFLUX_PASSWORD),
-                        CONF_PRESENCE_CALENDAR: _clean_optional(user_input.get(CONF_PRESENCE_CALENDAR)),
-                        CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
-                    }
+                    data={**self.config_entry.options, **values}
                 )
             backfill_days = _parse_backfill_days(
                 user_input.get(CONF_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS)
