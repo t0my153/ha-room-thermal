@@ -10,8 +10,9 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import CONF_KIND, CONF_KIND_HOUSE, DOMAIN, NAME
 from .coordinator import RoomThermalCoordinator
+from .plant_coordinator import HousePlantCoordinator, plant_data_key
 
 
 async def async_setup_entry(
@@ -19,6 +20,16 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
+    if entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+        plant = hass.data.get(DOMAIN, {}).get(plant_data_key(entry.entry_id))
+        if isinstance(plant, HousePlantCoordinator):
+            async_add_entities(
+                [
+                    HousePlantControlSwitch(plant, entry),
+                    HousePlantManualOverrideSwitch(plant, entry),
+                ]
+            )
+        return
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     if coordinator is None:
         return
@@ -39,6 +50,68 @@ def _device_info(coordinator: RoomThermalCoordinator, entry: ConfigEntry) -> Dev
         model="Thermisches Lernmodell",
         entry_type=DeviceEntryType.SERVICE,
     )
+
+
+def _house_device_info(entry: ConfigEntry) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=NAME,
+        manufacturer=NAME,
+        model="Haus-Aggregat",
+        entry_type=DeviceEntryType.SERVICE,
+    )
+
+
+class HousePlantControlSwitch(CoordinatorEntity[HousePlantCoordinator], SwitchEntity):
+    """Opt-in master switch for active boiler/pump control (default off)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Anlage Steuerung"
+    _attr_icon = "mdi:factory"
+
+    def __init__(self, coordinator: HousePlantCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_plant_control"
+        self._attr_device_info = _house_device_info(entry)
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.control_enabled)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_control_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_control_enabled(False)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.coordinator.control_attributes()
+
+
+class HousePlantManualOverrideSwitch(
+    CoordinatorEntity[HousePlantCoordinator], SwitchEntity
+):
+    """Pauses active control without restoring the legacy automations."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Anlage manuell"
+    _attr_icon = "mdi:hand-back-right"
+
+    def __init__(self, coordinator: HousePlantCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_plant_manual"
+        self._attr_device_info = _house_device_info(entry)
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.manual_override)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_manual_override(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_manual_override(False)
 
 
 class RoomComfortSwitch(CoordinatorEntity[RoomThermalCoordinator], SwitchEntity):

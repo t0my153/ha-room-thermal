@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "room_thermal"
 NAME = "Raum-Thermik"
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 
 CONF_KIND = "kind"
 CONF_KIND_HOUSE = "house"
@@ -99,3 +99,13 @@ DEFAULT_PLANT_BOILER_IDLE_TARGET = 15.0
 DEFAULT_PLANT_WW_THRESHOLD = 48.0
 DEFAULT_PLANT_PUMP_ON_ABOVE = 29.9
 DEFAULT_PLANT_PUMP_OFF_BELOW = 29.0
+
+# v0.11.0 active plant control (opt-in, default off)
+LEGACY_PLANT_AUTOMATIONS = (
+    "automation.heizung_kessel_anforderung_aus_og",
+    "automation.heizung_umwalzpumpe_deckenheizung_temperaturgefuhrt_schalten",
+)
+DEFAULT_PLANT_FROST_THRESHOLD = 0.0
+PLANT_WRITE_MIN_INTERVAL_SECONDS = 300
+PLANT_PUMP_MIN_ON_SECONDS = 900
+PLANT_PUMP_MIN_OFF_SECONDS = 300

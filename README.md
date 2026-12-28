@@ -36,6 +36,11 @@ Heizungsentitäten. Ab v0.6.0 kann die TRV-Steuerung pro Raum über den Switch
 - **Anlagenmodell read-only** (ab v0.10.0): berechnet erwarteten Kesselmodus/
   -sollwert und Pumpenzustand aus Raum-Heizbedarf, Warmwasser und Vorlauf und
   vergleicht sie nur lesend mit dem Ist-Zustand
+- **Anlagenregelung opt-in** (ab v0.11.0): Haus-Schalter `Anlage Steuerung`
+  (Standard aus) schreibt Kessel und Pumpe nach dem Anlagenmodell; pausiert
+  dabei die beiden Legacy-Automationen und stellt sie beim Ausschalten wieder
+  her. Zusatzschalter `Anlage manuell` pausiert die Regelung ohne
+  Automations-Rückgabe. Safety, Frostschutz und Mindestzeiten bleiben aktiv.
 
 ## Sensoren je Raum
 
@@ -204,6 +209,33 @@ Heizungs-Entitäten:
   Abweichungen; Aktualisierung ereignisgesteuert bei Zustandsänderungen der
   Anlagen-Entitäten und Heizbedarfs-Ereignissen, zusätzlich 5-min-Fallback.
 
+## Anlagenregelung (v0.11.0, opt-in)
+
+Die aktive Regelung ist standardmäßig aus. Solange der Haus-Schalter
+`switch.raum_thermik_anlage_steuerung` aus ist, bleibt das Anlagenmodell rein
+lesend und die bestehenden Kessel-/Pumpen-Automationen bleiben unverändert die
+einzigen Schreiber.
+
+- Beim Einschalten werden die beiden Legacy-Automationen nur pausiert, wenn
+  sie tatsächlich `on` waren; diese Liste wird persistiert und beim
+  Ausschalten oder Entladen des Eintrags wiederhergestellt.
+- `switch.raum_thermik_anlage_manuell` pausiert die aktive Regelung, ohne die
+  Legacy-Automationen zurückzuholen (manueller Betrieb, ein Schreiber).
+- Kessel: Bedarf → `auto`/21 °C, Leerlauf → `auto`/15 °C, Warmwasser erreicht
+  → `off`; Pumpe: Hydraulik geschlossen → `off`, Vorlauf über/unter der
+  Hysterese → `on`/`off`, Totband oder fehlender Vorlauf → Hold.
+- Safety: keine Schreibzugriffe bei ausgeschalteter Steuerung oder manuellem
+  Override; fehlende Kessel-/Pumpen-/Hydraulikdaten blockieren die jeweilige
+  Entität; fehlendes Warmwasser oder Außentemperatur und Frost (< 0 °C)
+  verhindern ein Ausschalten des Kessels (konservativer Leerlauf).
+- Schreibtempo: mindestens 5 min pro Entität, Pumpen-Mindestlaufzeiten
+  (Ein 15 min / Aus 5 min; Hydraulik-`off` umgeht die Mindest-Ein-Zeit).
+  Warmwasser und Heizkurve werden nie geschrieben.
+- Attribute an Schalter und `Anlagenmodell`: `control_enabled`,
+  `manual_override`, `legacy_automations_paused`, `paused_automations`,
+  `control_blocked`, `control_last_write`, `control_last_target`,
+  `control_last_message`, `control_last_action` sowie Status/Grund je Entität.
+
 ## Grenzen
 
 - Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder
@@ -220,6 +252,7 @@ Heizungs-Entitäten:
 python3 tests/test_model.py
 python3 tests/test_control.py
 python3 tests/test_plant_model.py
+python3 tests/test_plant_control.py
 python3 -m py_compile custom_components/room_thermal/*.py
 ```
 
@@ -230,6 +263,7 @@ custom_components/room_thermal/   Integration
 tests/test_model.py               Offline-Tests des Lernmodells
 tests/test_control.py             Offline-Tests für Zeitplan/Vorheizen
 tests/test_plant_model.py         Offline-Tests für das Anlagenmodell
+tests/test_plant_control.py       Offline-Tests für die aktive Anlagenregelung
 lovelace/room_thermal_view.yaml   Beispiel-Dashboard
 ```
 

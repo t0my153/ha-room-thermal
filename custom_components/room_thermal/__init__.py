@@ -227,12 +227,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await presence_coordinator.async_config_entry_first_refresh()
         hass.data[DOMAIN][presence_data_key(entry.entry_id)] = presence_coordinator
         plant_coordinator = HousePlantCoordinator(hass, entry)
+        await plant_coordinator.async_load()
+        await plant_coordinator.async_start()
         await plant_coordinator.async_config_entry_first_refresh()
         hass.data[DOMAIN][plant_data_key(entry.entry_id)] = plant_coordinator
         entry.async_on_unload(plant_coordinator.async_setup_listeners())
         entry.async_on_unload(entry.add_update_listener(_async_update_listener))
         await hass.config_entries.async_forward_entry_setups(
-            entry, ["sensor", "binary_sensor"]
+            entry, ["sensor", "binary_sensor", "switch"]
         )
         return True
 
@@ -284,8 +286,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     elif entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+        plant_coordinator = hass.data.get(DOMAIN, {}).get(
+            plant_data_key(entry.entry_id)
+        )
+        if isinstance(plant_coordinator, HousePlantCoordinator):
+            await plant_coordinator.async_shutdown()
         await hass.config_entries.async_unload_platforms(
-            entry, ["sensor", "binary_sensor"]
+            entry, ["sensor", "binary_sensor", "switch"]
         )
         hass.data.get(DOMAIN, {}).pop(presence_data_key(entry.entry_id), None)
         hass.data.get(DOMAIN, {}).pop(plant_data_key(entry.entry_id), None)
