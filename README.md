@@ -8,6 +8,9 @@ Standardmäßig arbeitet die Integration im **Shadow-Mode**: Sie liest
 Raumtemperatur, Sollwert und optional den Ventilstatus und schreibt keine
 Heizungsentitäten. Ab v0.6.0 kann die TRV-Steuerung pro Raum über den Switch
 **Steuerung** eingeschaltet werden (siehe Abschnitt „Steuerung (v0.6.0)“).
+Ab v1.0.0 ist die Integration als **Vollübernahme** freigegeben: OG-Raum-Sollwerte,
+Kessel und Pumpe kommen aus room_thermal, die aktiven Schalter bleiben ab Werk
+aus und werden operativ eingeschaltet (siehe Abschnitt „Vollübernahme (v1.0.0)“).
 
 ## Funktionen
 
@@ -41,6 +44,11 @@ Heizungsentitäten. Ab v0.6.0 kann die TRV-Steuerung pro Raum über den Switch
   dabei die beiden Legacy-Automationen und stellt sie beim Ausschalten wieder
   her. Zusatzschalter `Anlage manuell` pausiert die Regelung ohne
   Automations-Rückgabe. Safety, Frostschutz und Mindestzeiten bleiben aktiv.
+- **Vollübernahme** (ab v1.0.0): OG-Raum-Sollwerte und Kessel/Pumpe kommen aus
+  room_thermal; Legacy-Automationen werden bei aktivem Schalter pausiert und
+  bleiben Rollback; EG bleibt passiv; Warmwasser und Heizkurve werden nie
+  geschrieben. Die aktive Steuerung bleibt standardmäßig aus und wird operativ
+  eingeschaltet.
 
 ## Sensoren je Raum
 
@@ -236,6 +244,24 @@ einzigen Schreiber.
   `control_blocked`, `control_last_write`, `control_last_target`,
   `control_last_message`, `control_last_action` sowie Status/Grund je Entität.
 
+## Vollübernahme (v1.0.0)
+
+v1.0.0 ist der Freigabestand der Vollübernahme. Die Bausteine sind dieselben
+wie in v0.11.0 (Raum-Steuerung ab v0.6.0, Anlagenregelung ab v0.11.0); v1.0.0
+ändert daran keine Technik, sondern legt den Betriebsmodus fest:
+
+- **OG-Raum-Sollwerte** schreibt room_thermal über die Raum-Schalter
+  „Steuerung“.
+- **Kessel und Pumpe** schreibt die aktive Anlagenregelung über den
+  Haus-Schalter `switch.raum_thermik_anlage_steuerung`.
+- **Legacy-Automationen** werden bei aktivem Anlagenschalter pausiert und
+  bleiben als Rollback erhalten; ist der Schalter aus, gilt wieder der Altpfad.
+- **EG bleibt passiv**: kein Kesselbedarf aus dem EG.
+- **Warmwasser und Heizkurve werden nie geschrieben**, nur gelesen/angezeigt.
+- **Die aktive Steuerung bleibt standardmäßig aus** und wird operativ
+  eingeschaltet; ohne eingeschaltete Schalter verhält sich die Integration wie
+  im Shadow-Mode.
+
 ## Grenzen
 
 - Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder
@@ -249,10 +275,7 @@ einzigen Schreiber.
 ## Entwicklung
 
 ```bash
-python3 tests/test_model.py
-python3 tests/test_control.py
-python3 tests/test_plant_model.py
-python3 tests/test_plant_control.py
+for t in tests/test_*.py; do python3 "$t"; done
 python3 -m py_compile custom_components/room_thermal/*.py
 ```
 
@@ -264,6 +287,11 @@ tests/test_model.py               Offline-Tests des Lernmodells
 tests/test_control.py             Offline-Tests für Zeitplan/Vorheizen
 tests/test_plant_model.py         Offline-Tests für das Anlagenmodell
 tests/test_plant_control.py       Offline-Tests für die aktive Anlagenregelung
+tests/test_presence.py            Offline-Tests für Präsenz/Tags
+tests/test_shadow_presence.py     Offline-Tests für Schatten-Präsenz
+tests/test_calendar_adapter.py    Offline-Tests für den Kalenderadapter
+tests/test_hessen_holidays.py     Offline-Tests für die Ferienliste
+tests/test_child_lock.py          Offline-Tests für die Kindersicherung
 lovelace/room_thermal_view.yaml   Beispiel-Dashboard
 ```
 
