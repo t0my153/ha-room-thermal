@@ -163,7 +163,7 @@ def test_baseline_from_influx_complete_days():
     assert baseline["source"] == BASELINE_SOURCE_INFLUX
     assert baseline["days"] == 3
     assert baseline["avg_m3"] == 11.0  # (10 + 11 + 12) / 3
-    assert baseline["period"]["end"] == "2026-12-17"
+    assert baseline["period"]["end"] == "2026-12-18"
     print("baseline influx ok")
 
 

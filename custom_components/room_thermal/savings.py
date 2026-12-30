@@ -20,9 +20,9 @@ TZ_NAME = "Europe/Berlin"
 DEGREE_DAY_BASE = 15.0
 
 # Historical baseline from the InfluxDB evaluation (docs/analyse_daten.md).
-# Period is half-open: 2026-11-23 <= day < 2026-12-17.
+# Period 23.11.-17.12. inclusive; half-open: 2026-11-23 <= day < 2026-12-18.
 GAS_BASELINE_START = date(2026, 11, 23)
-GAS_BASELINE_END = date(2026, 12, 17)
+GAS_BASELINE_END = date(2026, 12, 18)
 FALLBACK_BASELINE_TOTAL_M3 = 244.3
 FALLBACK_BASELINE_DAYS = 25
 FALLBACK_BASELINE_AVG_M3 = round(FALLBACK_BASELINE_TOTAL_M3 / FALLBACK_BASELINE_DAYS, 2)
