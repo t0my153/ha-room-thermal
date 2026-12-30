@@ -786,3 +786,441 @@ if (!window.customCards.some((c) => c.type === "room-thermal-house-card")) {
     description: "Hausmodus, Kalendersteuerung und Abwesenheit auf einen Blick",
   });
 }
+
+/*
+ * room-thermal-savings-card – read-only overview for the gas tracker and the
+ * what-if savings simulator (v1.3.1). Shows today/yesterday/7-day values,
+ * 7-day mean, baseline and data basis, plus the simulator state, training
+ * period, R², MAE, model slope and scenario bands. Never calls services and
+ * never writes anything. Uses shadow DOM; no external dependencies.
+ */
+const SAVINGS_DEFAULTS = {
+  gas_entity: "sensor.raum_thermik_gas_tracker",
+  simulator_entity: "sensor.raum_thermik_spar_simulator",
+};
+
+const SAVINGS_SOURCE_LABELS = {
+  model: "Modell",
+  fallback_document: "Fallback: Dokumentwerte",
+  unavailable: "nicht verfügbar",
+};
+
+const SAVINGS_DISCLAIMER_FALLBACK =
+  "Read-only Was-waere-wenn-Rechnung; keine Automatik, keine Garantie.";
+
+function savingsNum(value, digits) {
+  const n = asNumber(value);
+  if (n === null) return "–";
+  return n.toFixed(digits === undefined ? 2 : digits).replace(".", ",");
+}
+
+function savingsM3(value, digits) {
+  const s = savingsNum(value, digits);
+  return s === "–" ? "–" : s + " m³";
+}
+
+function savingsDateLabel(value) {
+  if (!value) return "";
+  const s = String(value);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (m) return m[3] + "." + m[2] + "." + m[1];
+  return s;
+}
+
+function savingsPeriodLabel(period) {
+  if (!period || typeof period !== "object") return "";
+  const start = savingsDateLabel(period.start);
+  const end = savingsDateLabel(period.end);
+  if (start && end) return start + " – " + end;
+  return start || end || "";
+}
+
+class RoomThermalSavingsCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._sig = "";
+  }
+
+  setConfig(config) {
+    const cfg = config || {};
+    this._config = {
+      ...cfg,
+      gas_entity: cfg.gas_entity || SAVINGS_DEFAULTS.gas_entity,
+      simulator_entity: cfg.simulator_entity || SAVINGS_DEFAULTS.simulator_entity,
+    };
+    this._sig = "";
+    if (this._hass) this._render();
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    const sig = this._signature();
+    if (sig === this._sig) return;
+    this._sig = sig;
+    this._render();
+  }
+
+  _state(entityId) {
+    if (!this._hass || !this._hass.states || !entityId) return null;
+    return this._hass.states[entityId] || null;
+  }
+
+  _signature() {
+    const cfg = this._config || SAVINGS_DEFAULTS;
+    const gas = this._state(cfg.gas_entity);
+    const sim = this._state(cfg.simulator_entity);
+    return JSON.stringify([
+      gas ? gas.state : null,
+      gas ? gas.attributes : null,
+      sim ? sim.state : null,
+      sim ? sim.attributes : null,
+      cfg.gas_entity,
+      cfg.simulator_entity,
+      (this._config && this._config.name) || "",
+    ]);
+  }
+
+  _viewModel() {
+    const cfg = this._config || SAVINGS_DEFAULTS;
+    const gas = this._state(cfg.gas_entity);
+    const sim = this._state(cfg.simulator_entity);
+    const ga = (gas && gas.attributes) || {};
+    const sa = (sim && sim.attributes) || {};
+    const gasUsable =
+      Boolean(gas) && !["unknown", "unavailable"].includes(String(gas.state));
+    const simUsable =
+      Boolean(sim) && !["unknown", "unavailable"].includes(String(sim.state));
+    const simSource = simUsable
+      ? String(sim.state).trim().toLowerCase()
+      : "unavailable";
+    return { cfg, gas, sim, ga, sa, gasUsable, simUsable, simSource };
+  }
+
+  _cell(label, value, sub) {
+    return (
+      '<div class="sv-cell">' +
+        '<div class="sv-k">' + this._esc(label) + "</div>" +
+        '<div class="sv-v">' + this._esc(value) + "</div>" +
+        (sub ? '<div class="sv-sub">' + this._esc(sub) + "</div>" : "") +
+      "</div>"
+    );
+  }
+
+  _scenarioRow(scenario, index) {
+    const sc = scenario && typeof scenario === "object" ? scenario : {};
+    const label = String(sc.label || sc.key || "Szenario " + (index + 1));
+    const point = asNumber(sc.delta_m3_per_day);
+    const low = asNumber(sc.delta_m3_per_day_low);
+    const high = asNumber(sc.delta_m3_per_day_high);
+    const m3 = point === null ? "–" : savingsNum(point, 3) + " m³/Tag";
+    const band =
+      low !== null && high !== null
+        ? "Band " + savingsNum(low, 3) + "–" + savingsNum(high, 3) + " m³/Tag"
+        : "";
+    const kwh = asNumber(sc.delta_kwh_per_day);
+    const eur = asNumber(sc.delta_eur_per_day);
+    const pct = asNumber(sc.percent_of_baseline);
+
+    const extra = [];
+    if (kwh !== null) extra.push(savingsNum(kwh, 2) + " kWh/Tag");
+    if (eur !== null) extra.push(savingsNum(eur, 2) + " €/Tag");
+    if (pct !== null) extra.push(savingsNum(pct, 1) + " % vom Mittel");
+
+    return (
+      '<div class="sv-scenario">' +
+        '<div class="sv-scen-label">' + this._esc(label) + "</div>" +
+        '<div class="sv-scen-values">' +
+          '<div class="sv-scen-main">' + this._esc(m3) +
+            (band ? '<span class="sv-band">' + this._esc(band) + "</span>" : "") +
+          "</div>" +
+          (extra.length
+            ? '<div class="sv-scen-extra">' + this._esc(extra.join(" · ")) + "</div>"
+            : "") +
+        "</div>" +
+      "</div>"
+    );
+  }
+
+  _render() {
+    if (!this._config) return;
+    const vm = this._viewModel();
+    const ga = vm.ga;
+    const sa = vm.sa;
+    const name = this._config.name || "Spar-Karte";
+
+    const today = asNumber(vm.gas && vm.gas.state);
+    const dataBasisOk = ga.data_basis_ok === true;
+    const dataDays = asNumber(ga.data_days_post_v1);
+    const dataRequired = asNumber(ga.data_days_required);
+    const requiredLabel =
+      dataRequired === null ? "28" : String(Math.round(dataRequired));
+    const daysLabel =
+      (dataDays === null ? "–" : String(Math.round(dataDays))) +
+      "/" + requiredLabel + " Tage";
+    const baselineDays = asNumber(ga.baseline_days);
+    const baselineSubParts = [];
+    if (ga.baseline_fallback === true) baselineSubParts.push("Dokument-Fallback");
+    else if (ga.baseline_source) baselineSubParts.push(String(ga.baseline_source));
+    if (baselineDays !== null) {
+      baselineSubParts.push(String(Math.round(baselineDays)) + " Tage");
+    }
+
+    const gasCells = [
+      this._cell("Heute", savingsM3(today, 2)),
+      this._cell("Gestern", savingsM3(ga.yesterday_m3, 2)),
+      this._cell("7 Tage", savingsM3(ga.last_7_days_m3, 2)),
+      this._cell("Tagesmittel", savingsM3(ga.avg_7d_m3, 2), "Ø 7 Tage"),
+      this._cell("Baseline", savingsM3(ga.baseline_avg_m3, 2), baselineSubParts.join(" · ")),
+      this._cell("Datenbasis", daysLabel),
+    ].join("");
+
+    const gasAlerts = [];
+    if (!vm.gasUsable) {
+      gasAlerts.push(
+        '<div class="sv-alert">' +
+          this._esc("Gas-Tracker nicht verfügbar: " + vm.cfg.gas_entity) +
+        "</div>"
+      );
+    }
+    if (!dataBasisOk) {
+      gasAlerts.push(
+        '<div class="sv-alert warn">' +
+          this._esc("Keine Sparaussage: Datenbasis " + daysLabel + " noch nicht vollständig.") +
+        "</div>"
+      );
+    }
+    const gasMessage = ga.message
+      ? '<div class="sv-foot">' + this._esc(ga.message) + "</div>"
+      : "";
+
+    const model = sa.model && typeof sa.model === "object" ? sa.model : {};
+    const backtest =
+      sa.backtest && typeof sa.backtest === "object" ? sa.backtest : {};
+    const scenarios = Array.isArray(sa.scenarios) ? sa.scenarios : [];
+    const disclaimers = Array.isArray(sa.disclaimers)
+      ? sa.disclaimers.map((d) => String(d))
+      : [];
+    const nonQuantifiable = Array.isArray(sa.non_quantifiable)
+      ? sa.non_quantifiable.map((d) => String(d))
+      : [];
+    const sourceKey = String(vm.simSource || "unavailable").trim().toLowerCase();
+    const sourceLabel = SAVINGS_SOURCE_LABELS[sourceKey] || sourceKey;
+    const isFallback = sourceKey === "fallback_document";
+    const isUnavailable = !vm.simUsable || sourceKey === "unavailable";
+
+    const badges = [];
+    if (!vm.gasUsable) {
+      badges.push('<span class="sv-badge warn">Gas-Tracker fehlt</span>');
+    }
+    if (dataBasisOk) {
+      badges.push('<span class="sv-badge ok">Datenbasis ok</span>');
+    } else {
+      badges.push('<span class="sv-badge warn">keine Sparaussage</span>');
+    }
+    const simBadgeCls = isUnavailable ? "error" : (isFallback ? "warn" : "ok");
+    badges.push(
+      '<span class="sv-badge ' + simBadgeCls + '">Simulator: ' +
+        this._esc(sourceLabel) +
+      "</span>"
+    );
+
+    let simBody = "";
+    if (isUnavailable) {
+      simBody =
+        (vm.sim
+          ? ""
+          : '<div class="sv-alert">' +
+              this._esc("Spar-Simulator nicht gefunden: " + vm.cfg.simulator_entity) +
+            "</div>") +
+        '<div class="sv-empty">keine Schätzung</div>' +
+        (sa.message
+          ? '<div class="sv-foot">' + this._esc(sa.message) + "</div>"
+          : "");
+    } else {
+      const btR2 = asNumber(backtest.r2);
+      const modelR2 = asNumber(model.r2);
+      const docR2 = asNumber(model.documented_r2);
+      const btDocR2 = asNumber(backtest.documented_r2);
+      let r2 = btR2;
+      if (r2 === null) r2 = modelR2;
+      if (r2 === null) r2 = docR2;
+      if (r2 === null) r2 = btDocR2;
+      const mae = asNumber(backtest.mae_m3_per_day);
+      let slope = asNumber(model.slope_per_k_reduction_m3);
+      if (slope === null) {
+        const rawSlope = asNumber(model.slope);
+        slope = rawSlope === null ? null : Math.abs(rawSlope);
+      }
+      const slopeSe = asNumber(model.slope_se);
+      const slopeBand = Array.isArray(model.slope_band_per_k_m3)
+        ? model.slope_band_per_k_m3
+            .map((v) => asNumber(v))
+            .filter((v) => v !== null)
+        : [];
+      const periodLabel = savingsPeriodLabel(model.training_period);
+      const modelDays = asNumber(model.training_days);
+      const trainingDays = modelDays !== null ? modelDays : asNumber(sa.data_days);
+      const baselineMean = asNumber(sa.baseline_m3_per_day);
+
+      let slopeSub = "";
+      if (slopeSe !== null) slopeSub = "σ ± " + savingsNum(slopeSe, 3);
+      else if (slopeBand.length >= 2) {
+        slopeSub =
+          "Band " + savingsNum(slopeBand[0], 3) + "–" + savingsNum(slopeBand[1], 3);
+      }
+
+      const maeSub = mae === null
+        ? (isFallback ? "kein MAE im Fallback" : "")
+        : (backtest.scope === "in_sample_training_history" ? "In-Sample" : "");
+
+      const simCells = [
+        this._cell(isFallback ? "R² (dok.)" : "R²", r2 === null ? "–" : savingsNum(r2, 2)),
+        this._cell("MAE", mae === null ? "–" : savingsNum(mae, 2) + " m³/Tag", maeSub),
+        this._cell(
+          "Modell-Slope",
+          slope === null ? "–" : savingsNum(slope, 3) + " m³/K",
+          slopeSub
+        ),
+      ].join("");
+
+      const metaParts = [];
+      metaParts.push("<span>Quelle: " + this._esc(sourceLabel) + "</span>");
+      if (periodLabel || trainingDays !== null) {
+        metaParts.push(
+          "<span>Trainingszeitraum: " + this._esc(periodLabel || "–") +
+            (trainingDays !== null
+              ? " (" + this._esc(String(Math.round(trainingDays))) + " Tage)"
+              : "") +
+          "</span>"
+        );
+      }
+      if (baselineMean !== null) {
+        metaParts.push(
+          "<span>Mittel: " + this._esc(savingsM3(baselineMean, 2)) + "/Tag</span>"
+        );
+      }
+
+      const fallbackNote = isFallback
+        ? '<div class="sv-alert warn">' +
+            this._esc("Keine Modellschätzung – Fallback auf Dokumentwerte (sichtbar markiert).") +
+          "</div>"
+        : "";
+
+      const scenarioRows = scenarios
+        .map((sc, i) => this._scenarioRow(sc, i))
+        .join("");
+      const scenariosHtml = scenarioRows
+        ? '<div class="sv-scenarios">' + scenarioRows + "</div>"
+        : '<div class="sv-empty">keine Schätzung</div>';
+
+      simBody =
+        '<div class="sv-grid">' + simCells + "</div>" +
+        '<div class="sv-meta">' + metaParts.join("") + "</div>" +
+        fallbackNote +
+        scenariosHtml +
+        (sa.message
+          ? '<div class="sv-foot">' + this._esc(sa.message) + "</div>"
+          : "");
+    }
+
+    const disclaimerItems = disclaimers.length
+      ? disclaimers
+      : [SAVINGS_DISCLAIMER_FALLBACK];
+    const disclaimerHtml =
+      '<div class="sv-disclaimer">' +
+        '<div class="sv-disclaimer-title">Hinweis</div>' +
+        "<ul>" +
+          disclaimerItems.map((t) => "<li>" + this._esc(t) + "</li>").join("") +
+        "</ul>" +
+        (nonQuantifiable.length
+          ? '<div class="sv-sub">Nicht quantifizierbar: ' +
+              this._esc(nonQuantifiable.join(", ")) +
+            "</div>"
+          : "") +
+      "</div>";
+
+    this.shadowRoot.innerHTML =
+      "<style>" +
+        ":host { display: block; }" +
+        "ha-card { padding: 14px 16px 12px; box-sizing: border-box; color: var(--primary-text-color); }" +
+        ".sv-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }" +
+        ".sv-name { font-size: 1.05rem; font-weight: 600; line-height: 1.25; }" +
+        ".sv-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }" +
+        ".sv-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 8px; font-size: 0.72rem; font-weight: 600; background: var(--secondary-background-color, rgba(127,127,127,.14)); color: var(--secondary-text-color); white-space: nowrap; }" +
+        ".sv-badge.ok { color: var(--success-color, #16804a); }" +
+        ".sv-badge.warn { color: var(--warning-color, #b26a00); }" +
+        ".sv-badge.error { color: var(--error-color, #c62828); }" +
+        ".sv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 10px; }" +
+        ".sv-cell { min-width: 0; }" +
+        ".sv-k { font-size: 0.7rem; letter-spacing: .04em; color: var(--secondary-text-color); text-transform: uppercase; }" +
+        ".sv-v { font-size: 1.15rem; font-weight: 600; line-height: 1.2; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
+        ".sv-sub { font-size: 0.72rem; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }" +
+        ".sv-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 0.78rem; color: var(--secondary-text-color); }" +
+        ".sv-alert { margin-top: 8px; padding: 6px 9px; border-radius: 8px; font-size: 0.8rem; background: color-mix(in srgb, var(--error-color, #c62828) 14%, transparent); color: var(--primary-text-color); }" +
+        ".sv-alert.warn { background: color-mix(in srgb, var(--warning-color, #b26a00) 18%, transparent); }" +
+        ".sv-section { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--divider-color, rgba(127,127,127,.2)); }" +
+        ".sv-section-title { font-size: 0.7rem; letter-spacing: .04em; color: var(--secondary-text-color); text-transform: uppercase; margin-bottom: 4px; }" +
+        ".sv-scenarios { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }" +
+        ".sv-scenario { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 1.4fr); align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--secondary-background-color, rgba(127,127,127,.10)); font-size: 0.82rem; }" +
+        ".sv-scen-label { font-weight: 600; }" +
+        ".sv-scen-values { min-width: 0; }" +
+        ".sv-scen-main { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
+        ".sv-band { margin-left: 6px; font-weight: 400; font-size: 0.75rem; color: var(--secondary-text-color); }" +
+        ".sv-scen-extra { font-size: 0.75rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
+        ".sv-empty { font-size: 0.85rem; color: var(--secondary-text-color); padding: 4px 0; }" +
+        ".sv-foot { margin-top: 6px; font-size: 0.72rem; color: var(--secondary-text-color); }" +
+        ".sv-disclaimer { margin-top: 12px; padding: 8px 10px; border-radius: 8px; font-size: 0.75rem; background: color-mix(in srgb, var(--warning-color, #b26a00) 12%, transparent); color: var(--primary-text-color); }" +
+        ".sv-disclaimer-title { font-weight: 700; font-size: 0.72rem; letter-spacing: .04em; text-transform: uppercase; color: var(--warning-color, #b26a00); }" +
+        ".sv-disclaimer ul { margin: 4px 0 0; padding-left: 16px; }" +
+        ".sv-disclaimer li { margin: 2px 0; }" +
+        ".sv-disclaimer .sv-sub { white-space: normal; overflow: visible; margin-top: 6px; }" +
+        "@media (max-width: 380px) { .sv-scenario { grid-template-columns: 1fr; } }" +
+      "</style>" +
+      "<ha-card>" +
+        '<div class="sv-top">' +
+          '<div class="sv-name">' + this._esc(name) + "</div>" +
+          '<div class="sv-badges">' + badges.join("") + "</div>" +
+        "</div>" +
+        '<div class="sv-section">' +
+          '<div class="sv-section-title">Gas-Tracker</div>' +
+          '<div class="sv-grid">' + gasCells + "</div>" +
+          gasAlerts.join("") +
+          gasMessage +
+        "</div>" +
+        '<div class="sv-section">' +
+          '<div class="sv-section-title">Spar-Simulator</div>' +
+          simBody +
+        "</div>" +
+        disclaimerHtml +
+      "</ha-card>";
+  }
+
+  _esc(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+}
+
+if (!customElements.get("room-thermal-savings-card")) {
+  customElements.define("room-thermal-savings-card", RoomThermalSavingsCard);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "room-thermal-savings-card")) {
+  window.customCards.push({
+    type: "room-thermal-savings-card",
+    name: "Raum-Thermik Spar-Karte",
+    description: "Gas-Tracker und Spar-Simulator (read-only) auf einen Blick",
+  });
+}

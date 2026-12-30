@@ -431,6 +431,36 @@ Gas [m³/Tag] = intercept + slope · T_außen_Tagesmittel
   Fehler im Simulator werden im Coordinator isoliert; der Gas-Tracker bricht
   dadurch nicht ab.
 
+## Spar-Karte (v1.3.1)
+
+`lovelace/room_thermal_card.js` enthält zusätzlich die rein lesende Karte
+`custom:room-thermal-savings-card` (keine neue Ressource nötig). Sie zeigt:
+
+- **Gas-Tracker:** Zustand heute (m³), gestern, 7 Tage, Tagesmittel, Baseline
+  (mit Quelle) und Datenbasis (x/28 Tage). Solange `data_basis_ok` nicht
+  `true` ist, erscheint der Hinweis „Keine Sparaussage“.
+- **Spar-Simulator:** State (`model`, `fallback_document`, `unavailable`),
+  Trainingszeitraum, R², MAE, Modell-Slope in m³/K und die Szenarien mit
+  Bandbreite `low–high` m³/Tag, kWh/Tag, optional Euro/Tag (nur wenn ein
+  Gaspreis konfiguriert ist) und Prozent vom Mittel. `fallback_document` wird
+  sichtbar als Dokument-Fallback ohne Modellschätzung markiert,
+  `unavailable` erscheint als „keine Schätzung“.
+- Die Disclaimer aus dem Simulator-Attribut `disclaimers` stehen immer
+  sichtbar unter der Karte; fehlende Entities oder Attribute werden abgefangen
+  und als „–“ dargestellt.
+
+Die Karte hat **keine Buttons**, ruft **keine Services** auf und enthält keine
+Schreibpfade; sie nutzt shadow DOM, Signaturvergleich und Escaping.
+
+Kartenbeispiel (alle Entities optional, Defaults in Klammern):
+
+```yaml
+- type: custom:room-thermal-savings-card
+  name: Gas & Sparen
+  gas_entity: sensor.raum_thermik_gas_tracker
+  simulator_entity: sensor.raum_thermik_spar_simulator
+```
+
 ## Grenzen
 
 - Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder
