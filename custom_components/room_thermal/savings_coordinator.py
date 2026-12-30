@@ -32,10 +32,12 @@ from .const import (
     DEFAULT_GAS_WW_ENTITY,
     DOMAIN,
 )
+from .simulator import build_simulator, unavailable_simulator
 from .savings import (
     GAS_BASELINE_START,
     GATE_START,
     TZ_NAME,
+    build_daily_records,
     build_summary,
     daily_buckets_from_rows,
     parse_influx_values,
@@ -87,6 +89,7 @@ class HouseSavingsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=SAVINGS_UPDATE_INTERVAL,
         )
         self.data = build_summary(issues=("not_loaded",))
+        self.data["simulator"] = unavailable_simulator("not_loaded")
 
     def _config(self) -> dict[str, Any]:
         return {**self.entry.data, **self.entry.options}
@@ -189,15 +192,68 @@ class HouseSavingsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except Exception as err:  # noqa: BLE001 - never crash the sensor
                 _LOGGER.warning("room_thermal Gas-Tracker Abfrage fehlgeschlagen: %s", err)
                 issues.append("influx_query_failed")
-        return build_summary(
+        kwh_per_m3 = _float_or(config.get(CONF_GAS_KWH_PER_M3), DEFAULT_GAS_KWH_PER_M3)
+        price = _float_or(config.get(CONF_GAS_PRICE_EUR_PER_KWH), DEFAULT_GAS_PRICE_EUR_PER_KWH)
+        summary = build_summary(
             heating_daily=heating_daily,
             ww_daily=ww_daily,
             weather_daily=weather_daily,
             now=now,
             tz_name=TZ_NAME,
-            kwh_per_m3=_float_or(config.get(CONF_GAS_KWH_PER_M3), DEFAULT_GAS_KWH_PER_M3),
-            price_eur_per_kwh=_float_or(
-                config.get(CONF_GAS_PRICE_EUR_PER_KWH), DEFAULT_GAS_PRICE_EUR_PER_KWH
-            ),
+            kwh_per_m3=kwh_per_m3,
+            price_eur_per_kwh=price,
             issues=issues,
         )
+        summary["simulator"] = self._build_simulator(
+            heating_daily,
+            ww_daily,
+            weather_daily,
+            now,
+            data_basis_ok=bool(summary.get("data_basis_ok")),
+            kwh_per_m3=kwh_per_m3,
+            price_eur_per_kwh=price,
+        )
+        return summary
+
+    def _build_simulator(
+        self,
+        heating_daily: dict,
+        ww_daily: dict,
+        weather_daily: dict,
+        now: datetime,
+        *,
+        data_basis_ok: bool,
+        kwh_per_m3: float,
+        price_eur_per_kwh: float,
+    ) -> dict[str, Any]:
+        """Read-only what-if simulator; isolated so the gas tracker never breaks."""
+        try:
+            records = build_daily_records(
+                heating_daily, ww_daily, weather_daily, now, tz_name=TZ_NAME
+            )
+            return build_simulator(
+                records,
+                now=now,
+                tz_name=TZ_NAME,
+                kwh_per_m3=kwh_per_m3,
+                price_eur_per_kwh=price_eur_per_kwh,
+                data_basis_ok=data_basis_ok,
+            )
+        except Exception as err:  # noqa: BLE001 - keep gas tracker alive
+            _LOGGER.warning("room_thermal Spar-Simulator fehlgeschlagen: %s", err)
+            try:
+                return unavailable_simulator(
+                    "simulator_error", data_basis_ok=data_basis_ok
+                )
+            except Exception:  # noqa: BLE001 - absolute last resort
+                return {
+                    "source": "unavailable",
+                    "available": False,
+                    "data_days": 0,
+                    "data_basis_ok": data_basis_ok,
+                    "model": {"available": False, "source": "unavailable"},
+                    "backtest": {"available": False},
+                    "scenarios": [],
+                    "disclaimers": [],
+                    "message": "Spar-Simulator nicht verfuegbar; keine Schaetzung.",
+                }

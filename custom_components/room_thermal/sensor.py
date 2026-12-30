@@ -145,6 +145,7 @@ async def async_setup_entry(
         savings = hass.data.get(DOMAIN, {}).get(savings_data_key(entry.entry_id))
         if isinstance(savings, HouseSavingsCoordinator):
             entities.append(GasTrackerSensor(savings, entry))
+            entities.append(SavingsSimulatorSensor(savings, entry))
         async_add_entities(entities)
         return
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
@@ -219,6 +220,55 @@ class GasTrackerSensor(CoordinatorEntity[HouseSavingsCoordinator], SensorEntity)
         data = dict(self.coordinator.data or {})
         data.pop("today_m3", None)
         return data
+
+
+class SavingsSimulatorSensor(CoordinatorEntity[HouseSavingsCoordinator], SensorEntity):
+    """Read-only what-if savings simulator; no switches, no writes."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Spar-Simulator"
+    _attr_icon = "mdi:calculator-variant"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["model", "fallback_document", "unavailable"]
+
+    def __init__(self, coordinator: HouseSavingsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_savings_simulator"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=NAME,
+            manufacturer=NAME,
+            model="Haus-Aggregat",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def native_value(self) -> Any:
+        data = self.coordinator.data or {}
+        sim = data.get("simulator") or {}
+        return sim.get("source", "unavailable")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        sim = data.get("simulator") or {}
+        return {
+            "model": sim.get("model"),
+            "backtest": sim.get("backtest"),
+            "scenarios": sim.get("scenarios", []),
+            "disclaimers": sim.get("disclaimers", []),
+            "assumptions": sim.get("assumptions", []),
+            "non_quantifiable": sim.get("non_quantifiable", []),
+            "data_days": sim.get("data_days", 0),
+            "data_basis_ok": sim.get("data_basis_ok", False),
+            "available": sim.get("available", False),
+            "confidence": sim.get("confidence"),
+            "baseline_m3_per_day": sim.get("baseline_m3_per_day"),
+            "gas_kwh_per_m3": sim.get("gas_kwh_per_m3"),
+            "gas_price_eur_per_kwh": sim.get("gas_price_eur_per_kwh"),
+            "cost_configured": sim.get("cost_configured", False),
+            "message": sim.get("message"),
+        }
 
 
 class RoomThermalSensor(CoordinatorEntity[RoomThermalCoordinator], SensorEntity):

@@ -380,6 +380,57 @@ Gründe (z. B. `baseline_fallback_document`, `data_basis_incomplete`,
 der Sensor stürzt bei Influx-Fehlern nicht ab. Der Coordinator aktualisiert
 alle 15 Minuten.
 
+## Spar-Simulator (v1.3.0)
+
+v1.3.0 ergänzt einen **read-only Was-wäre-wenn-Simulator** für Gas-Einsparpotenzial.
+**Read-only / keine Automatik:** keine Schreibzugriffe auf Heizung, Kessel,
+Ventile, Heizungshelfer, Automationen oder Switches, kein LLM, keine
+Sparbehauptung ohne Datenbasis. Der Sensor
+`sensor.raum_thermik_spar_simulator` (Haus-Eintrag) hat als State die
+Modellquelle: `model`, `fallback_document` oder `unavailable`.
+
+**Modell (nur aus Historien-Tagen):**
+
+```
+Gas [m³/Tag] = intercept + slope · T_außen_Tagesmittel
+```
+
+- Grundlage sind die vorhandenen Tagesrecords aus Influx (Heizung + Warmwasser,
+  Außentemperatur-Tagesmittel), vollständige Tage mit Gas und Wetter.
+- Mindestens **10** solche Tage sind nötig; sonst kein Modell
+  (`model_available=false`) bzw. sichtbarer Fallback.
+- **Fallback nur wenn das Modell nicht möglich ist:**
+  `fallback_document` mit den Dokumentwerten aus `docs/analyse_daten.md`
+  (`Gas = 10.83 − 0.564 · T_außen`, `0.606 m³/HDD18`). Ohne Datenbasis (keine
+  vollständigen Tage) bleibt der Simulator `unavailable` und liefert keine
+  Schätzung.
+- **Backtest:** MAE und R² auf den Trainings-/Historien-Tagen (In-Sample, keine
+  Prognoseüberhöhung). Im Fallback wird nur der dokumentierte r² = 0,80
+  ausgewiesen, kein MAE.
+- **Szenarien** als Temperatur-äquivalente Absenkung: Komfort −0,5 K,
+  Komfort −1,0 K, Nacht −1,0 K, Abwesenheit −1,0 K.
+- **Annahme (Näherung, keine Garantie):** 1 K niedrigeres mittleres
+  Raumtemperaturniveau entspricht etwa +1 K Außentemperatur im Regressionsmodell.
+  Das ist eine Näherung, kein Sparversprechen.
+- **Ergebnis je Szenario:** `delta_m3_per_day` als Bandbreite (Punktwert plus
+  Unsicherheit aus Residual-/Slope-Streuung mit 1σ bzw. sichtbarer
+  Dokument-Fallback 0,564–0,606 m³/K), `delta_kwh_per_day`,
+  `delta_eur_per_day` nur wenn `gas_price_eur_per_kwh > 0` konfiguriert ist
+  (sonst `null`), `percent_of_baseline`, `basis` (`model`/`fallback_document`),
+  `confidence`, `data_days`, `disclaimer`. Positive Werte = mögliche
+  Einsparung; negative Einsparungen werden auf 0 begrenzt.
+- **Nicht quantifizierbar:** Vorheizen, Ventil- und Pumpenverhalten werden nur
+  als `non_quantifiable` markiert, nichts wird geschätzt.
+- **Grenzen:** lineares Modell, kurze Historie, Warmwasser/Verhalten/Lüften in
+  den Tageswerten enthalten; keine Raumzuordnung, keine Zeitplanwirkung. Das
+  Datenbasis-Gate (28 vergleichbare Tage seit v1.0) wird als `data_basis_ok`
+  mitgeführt und die Meldung sagt klar, wenn es noch nicht erfüllt ist.
+- **Attribute des Sensors:** `model`, `backtest`, `scenarios`,
+  `disclaimers`, `data_days`, `data_basis_ok`, dazu `assumptions`,
+  `non_quantifiable`, `confidence`, `message`, `cost_configured`.
+  Fehler im Simulator werden im Coordinator isoliert; der Gas-Tracker bricht
+  dadurch nicht ab.
+
 ## Grenzen
 
 - Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder
@@ -411,6 +462,7 @@ tests/test_calendar_adapter.py    Offline-Tests für den Kalenderadapter
 tests/test_hessen_holidays.py     Offline-Tests für die Ferienliste
 tests/test_child_lock.py          Offline-Tests für die Kindersicherung
 tests/test_savings.py             Offline-Tests für den Gas-Tracker
+tests/test_simulator.py           Offline-Tests für den Spar-Simulator
 lovelace/room_thermal_view.yaml   Beispiel-Dashboard
 ```
 
