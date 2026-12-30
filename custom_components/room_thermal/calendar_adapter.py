@@ -6,9 +6,11 @@ from datetime import date, datetime
 from typing import Any
 
 try:
-    from .presence import AbsenceEvent, parse_event_title
+    from .presence import ABSENCE_TAGS, AbsenceEvent
+    from .presence_schedule import parse_schedule_title
 except ImportError:  # loaded flat from the component directory in tests
-    from presence import AbsenceEvent, parse_event_title
+    from presence import ABSENCE_TAGS, AbsenceEvent
+    from presence_schedule import parse_schedule_title
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,10 +65,14 @@ def parse_calendar_payload(payload: dict, entity_id: str, tzinfo) -> list[Absenc
         try:
             if not isinstance(raw, dict):
                 continue
-            parsed_title = parse_event_title(raw.get("summary", raw.get("title", "")))
+            parsed_title = parse_schedule_title(raw.get("summary", raw.get("title", "")))
             if parsed_title is None:
                 continue
-            tag, person = parsed_title
+            tag, detail = parsed_title
+            if tag in ABSENCE_TAGS:
+                person, note = detail, ""
+            else:
+                person, note = "", detail
             start_info = _parse_start_end(raw.get("start"), tzinfo)
             end_info = _parse_start_end(raw.get("end"), tzinfo)
             if start_info is None or end_info is None:
@@ -75,7 +81,9 @@ def parse_calendar_payload(payload: dict, entity_id: str, tzinfo) -> list[Absenc
             end = end_info
             if end <= start:
                 continue
-            result.append(AbsenceEvent(person=person, tag=tag, start=start, end=end))
+            result.append(
+                AbsenceEvent(person=person, tag=tag, start=start, end=end, note=note)
+            )
         except Exception:  # noqa: BLE001 - one bad event must not break parsing
             continue
     return result

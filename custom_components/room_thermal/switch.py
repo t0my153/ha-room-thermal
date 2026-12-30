@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import CONF_KIND, CONF_KIND_HOUSE, DOMAIN, NAME
 from .coordinator import RoomThermalCoordinator
 from .plant_coordinator import HousePlantCoordinator, plant_data_key
+from .presence_coordinator import HousePresenceCoordinator, presence_data_key
 
 
 async def async_setup_entry(
@@ -21,14 +22,22 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     if entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+        entities: list[Any] = []
         plant = hass.data.get(DOMAIN, {}).get(plant_data_key(entry.entry_id))
         if isinstance(plant, HousePlantCoordinator):
-            async_add_entities(
+            entities.extend(
                 [
                     HousePlantControlSwitch(plant, entry),
                     HousePlantManualOverrideSwitch(plant, entry),
                 ]
             )
+        presence = hass.data.get(DOMAIN, {}).get(
+            presence_data_key(entry.entry_id)
+        )
+        if isinstance(presence, HousePresenceCoordinator):
+            entities.append(HouseCalendarControlSwitch(presence, entry))
+        if entities:
+            async_add_entities(entities)
         return
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     if coordinator is None:
@@ -87,6 +96,37 @@ class HousePlantControlSwitch(CoordinatorEntity[HousePlantCoordinator], SwitchEn
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return self.coordinator.control_attributes()
+
+
+class HouseCalendarControlSwitch(
+    CoordinatorEntity[HousePresenceCoordinator], SwitchEntity
+):
+    """Opt-in house-mode calendar control switch (default off)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Kalender Steuerung"
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(
+        self, coordinator: HousePresenceCoordinator, entry: ConfigEntry
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_calendar_control"
+        self._attr_device_info = _house_device_info(entry)
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.calendar_control_enabled)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_calendar_control_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_calendar_control_enabled(False)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.coordinator.calendar_control_attributes()
 
 
 class HousePlantManualOverrideSwitch(

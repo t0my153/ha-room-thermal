@@ -30,6 +30,7 @@ class AbsenceEvent:
     tag: str
     start: datetime
     end: datetime
+    note: str = ""
 
 
 def parse_event_title(title: str) -> tuple[str, str] | None:

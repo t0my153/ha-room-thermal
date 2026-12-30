@@ -58,7 +58,6 @@ from .const import (
     DEFAULT_PREHEAT_ENABLED,
     DEFAULT_PREHEAT_MIN_CONFIDENCE,
     DEFAULT_WRITE_SCRIPT,
-    BOOST_TARGET,
     BOOST_DEFAULT_MIN,
     SCHEDULE_BOUNDARIES,
     TARGET_TOLERANCE,
@@ -88,7 +87,7 @@ from .presence import (
     room_person_absent,
 )
 from .presence_coordinator import HousePresenceCoordinator
-from .shadow import compute_shadow_target
+from .shadow import compute_active_target, compute_shadow_target
 
 _LOGGER = logging.getLogger(__name__)
 _UNSET = object()
@@ -266,13 +265,13 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_request_refresh()
 
     async def async_set_absent(self, value: float) -> None:
-        """Store the shadow-only absent daytime target; never feeds control."""
+        """Store the absent daytime target (active when calendar control is on)."""
         self._setpoints["absent_temp"] = round(max(5.0, min(30.0, float(value))), 1)
         self._save_setpoints()
         await self.async_request_refresh()
 
     async def async_set_night(self, value: float) -> None:
-        """Store the shadow-only night target; never feeds control."""
+        """Store the night target (active when calendar control is on)."""
         self._setpoints["night_temp"] = round(max(5.0, min(30.0, float(value))), 1)
         self._save_setpoints()
         await self.async_request_refresh()
@@ -751,11 +750,24 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return accepted
 
-    def _house_presence_snapshot(self) -> dict[str, Any]:
+    def _presence_coordinator(self) -> HousePresenceCoordinator | None:
         for value in (self.hass.data.get(DOMAIN) or {}).values():
             if isinstance(value, HousePresenceCoordinator):
-                return value.data if isinstance(value.data, dict) else {}
+                return value
+        return None
+
+    def _house_presence_snapshot(self) -> dict[str, Any]:
+        coordinator = self._presence_coordinator()
+        if coordinator is not None and isinstance(coordinator.data, dict):
+            return coordinator.data
         return {}
+
+    def _calendar_control_enabled(self) -> bool:
+        coordinator = self._presence_coordinator()
+        return bool(
+            coordinator is not None
+            and getattr(coordinator, "calendar_control_enabled", False)
+        )
 
     def _resolve_presence_person(self, snapshot: dict[str, Any]) -> str | None:
         configured_raw = snapshot.get("configured_persons") if snapshot else None
@@ -1108,21 +1120,24 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         comfort_temp = float(self._setpoints.get("comfort_temp", DEFAULT_COMFORT_TEMP))
         eco_temp = float(self._setpoints.get("eco_temp", DEFAULT_ECO_TEMP))
         override_mode = self._setpoints.get("override_mode")
-        if boost_active:
-            effective_mode = "boost"
-            base_target = BOOST_TARGET
-        elif override_mode in ("comfort", "eco"):
-            effective_mode = override_mode
-            base_target = comfort_temp if override_mode == "comfort" else eco_temp
-        elif house_mode == "urlaub":
-            effective_mode = "urlaub"
-            base_target = 7.0
-        elif house_mode == "zuhause" and comfort_window_active:
-            effective_mode = "comfort"
-            base_target = comfort_temp
-        else:
-            effective_mode = "eco"
-            base_target = eco_temp
+        calendar_control_enabled = self._calendar_control_enabled()
+        presence_snapshot = self._house_presence_snapshot()
+        presence_person = self._resolve_presence_person(presence_snapshot)
+        active_target = compute_active_target(
+            calendar_control_enabled=calendar_control_enabled,
+            boost_active=bool(boost_active),
+            override_mode=override_mode if isinstance(override_mode, str) else None,
+            haus_modus=house_mode,
+            house_absent=bool(presence_snapshot.get("house_absent", False)),
+            room_person_absent=room_person_absent(presence_snapshot, presence_person),
+            comfort_window_active=bool(comfort_window_active),
+            comfort_temp=comfort_temp,
+            eco_temp=eco_temp,
+            absent_temp=self._setpoints.get("absent_temp"),
+            night_temp=self._setpoints.get("night_temp"),
+        )
+        effective_mode = active_target.mode
+        base_target = active_target.target
 
         eco_helper = _state_float(self.hass, self.config.get(CONF_ECO_ENTITY))
         model_eco_target = eco_helper if eco_helper is not None else max(7.0, float(base_target) - 2.0)
@@ -1145,6 +1160,7 @@ class RoomThermalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and override_mode not in ("comfort", "eco")
             and house_mode == "zuhause"
             and not comfort_window_active
+            and (not calendar_control_enabled or active_target.reason == "eco")
             and preheat_enabled
             and temp < comfort_temp - 0.2
             and float(previous.get("confidence") or 0.0) >= DEFAULT_PREHEAT_MIN_CONFIDENCE

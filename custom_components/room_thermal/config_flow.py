@@ -40,6 +40,7 @@ from .const import (
     CONF_WRITE_SCRIPT,
     CONF_PRESENCE_CALENDAR,
     CONF_PRESENCE_PERSONS,
+    CONF_PRESENCE_ADULTS,
     CONF_PRESENCE_PERSON,
     CONF_PLANT_BOILER_CLIMATE,
     CONF_PLANT_FLOW_SENSOR,
@@ -190,6 +191,11 @@ def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
     if presence_persons:
         persons_kwargs["description"] = {"suggested_value": presence_persons}
     fields[vol.Optional(CONF_PRESENCE_PERSONS, **persons_kwargs)] = selector.TextSelector()
+    presence_adults = _clean_optional(defaults.get(CONF_PRESENCE_ADULTS))
+    adults_kwargs: dict[str, Any] = {}
+    if presence_adults:
+        adults_kwargs["description"] = {"suggested_value": presence_adults}
+    fields[vol.Optional(CONF_PRESENCE_ADULTS, **adults_kwargs)] = selector.TextSelector()
     fields[
         vol.Optional(
             CONF_SAFETY_MARGIN,
@@ -377,6 +383,7 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_INFLUX_PASSWORD: _clean_optional(user_input.get(CONF_INFLUX_PASSWORD)),
                     CONF_PRESENCE_CALENDAR: _clean_optional(user_input.get(CONF_PRESENCE_CALENDAR)),
                     CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
+                    CONF_PRESENCE_ADULTS: _clean_optional(user_input.get(CONF_PRESENCE_ADULTS)),
                     **_plant_house_values(user_input),
                 },
             )
@@ -460,6 +467,7 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
                     CONF_INFLUX_PASSWORD: _clean_optional(user_input.get(CONF_INFLUX_PASSWORD)) or cfg.get(CONF_INFLUX_PASSWORD),
                     CONF_PRESENCE_CALENDAR: _clean_optional(user_input.get(CONF_PRESENCE_CALENDAR)),
                     CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
+                    CONF_PRESENCE_ADULTS: _clean_optional(user_input.get(CONF_PRESENCE_ADULTS)),
                     **_plant_house_values(user_input),
                 }
                 return self.async_create_entry(

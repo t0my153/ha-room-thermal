@@ -38,6 +38,7 @@ CONF_WRITE_SCRIPT = "write_script"
 
 CONF_PRESENCE_CALENDAR = "presence_calendar"
 CONF_PRESENCE_PERSONS = "presence_persons"
+CONF_PRESENCE_ADULTS = "presence_adults"
 CONF_PRESENCE_PERSON = "presence_person"
 
 CONF_PLANT_BOILER_CLIMATE = "plant_boiler_climate"

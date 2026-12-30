@@ -213,6 +213,13 @@ class HousePresenceBinarySensor(
             "school_holiday": bool(data.get("school_holiday", False)),
             "calendar_entity": data.get("calendar_entity"),
             "configured_persons": list(data.get("configured_persons") or []),
+            "adults": list(data.get("adults") or []),
+            "desired_house_mode": data.get("desired_house_mode"),
+            "fallback_mode": data.get("fallback_mode"),
+            "mode_source": data.get("mode_source"),
+            "ferien_active": bool(data.get("ferien_active", False)),
+            "next_events": list(data.get("next_events") or []),
+            "calendar_ok": bool(data.get("calendar_ok", False)),
             "haus_modus": data.get("haus_modus", DEFAULT_HAUS_MODUS),
             "expected_abwesend": bool(data.get("expected_abwesend", False)),
             "house_absent_matches_haus_modus": bool(
