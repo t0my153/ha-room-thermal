@@ -52,6 +52,14 @@ from .const import (
     CONF_PLANT_WW_THRESHOLD,
     CONF_PLANT_PUMP_ON_ABOVE,
     CONF_PLANT_PUMP_OFF_BELOW,
+    CONF_GAS_HEATING_ENTITY,
+    CONF_GAS_WW_ENTITY,
+    CONF_GAS_PRICE_EUR_PER_KWH,
+    CONF_GAS_KWH_PER_M3,
+    DEFAULT_GAS_HEATING_ENTITY,
+    DEFAULT_GAS_WW_ENTITY,
+    DEFAULT_GAS_PRICE_EUR_PER_KWH,
+    DEFAULT_GAS_KWH_PER_M3,
     DEFAULT_PLANT_BOILER_CLIMATE,
     DEFAULT_PLANT_FLOW_SENSOR,
     DEFAULT_PLANT_WW_SENSOR,
@@ -174,6 +182,34 @@ def _plant_house_values(user_input: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
+GAS_ENTITIES = (
+    (CONF_GAS_HEATING_ENTITY, DEFAULT_GAS_HEATING_ENTITY),
+    (CONF_GAS_WW_ENTITY, DEFAULT_GAS_WW_ENTITY),
+)
+
+
+def _gas_house_values(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Read-only gas tracker options; defaults match the live HA gas counters."""
+    values: dict[str, Any] = {}
+    for key, default in GAS_ENTITIES:
+        values[key] = _clean_optional(user_input.get(key)) or default
+    try:
+        price = float(user_input.get(CONF_GAS_PRICE_EUR_PER_KWH, DEFAULT_GAS_PRICE_EUR_PER_KWH))
+    except (TypeError, ValueError):
+        price = DEFAULT_GAS_PRICE_EUR_PER_KWH
+    if price < 0:
+        price = DEFAULT_GAS_PRICE_EUR_PER_KWH
+    values[CONF_GAS_PRICE_EUR_PER_KWH] = price
+    try:
+        factor = float(user_input.get(CONF_GAS_KWH_PER_M3, DEFAULT_GAS_KWH_PER_M3))
+    except (TypeError, ValueError):
+        factor = DEFAULT_GAS_KWH_PER_M3
+    if factor <= 0:
+        factor = DEFAULT_GAS_KWH_PER_M3
+    values[CONF_GAS_KWH_PER_M3] = factor
+    return values
+
+
 def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
     outdoor = defaults.get(CONF_OUTDOOR_SENSOR)
     fields: dict[Any, Any] = {}
@@ -219,6 +255,29 @@ def _house_schema(defaults: dict[str, Any]) -> vol.Schema:
                 min=min_value, max=max_value, step=step, mode="box"
             )
         )
+    for key, default in GAS_ENTITIES:
+        value = _clean_optional(defaults.get(key)) or default
+        fields[
+            vol.Optional(key, description={"suggested_value": value})
+        ] = _entity_selector(["sensor"])
+    fields[
+        vol.Optional(
+            CONF_GAS_PRICE_EUR_PER_KWH,
+            default=_default_number(
+                defaults.get(CONF_GAS_PRICE_EUR_PER_KWH), DEFAULT_GAS_PRICE_EUR_PER_KWH
+            ),
+        )
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=0, max=2, step=0.001, mode="box", unit_of_measurement="EUR/kWh")
+    )
+    fields[
+        vol.Optional(
+            CONF_GAS_KWH_PER_M3,
+            default=_default_number(defaults.get(CONF_GAS_KWH_PER_M3), DEFAULT_GAS_KWH_PER_M3),
+        )
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=1, max=15, step=0.1, mode="box", unit_of_measurement="kWh/m³")
+    )
     for key, kind in (
         (CONF_INFLUX_URL, "url"),
         (CONF_INFLUX_DB, "text"),
@@ -385,6 +444,7 @@ class RoomThermalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
                     CONF_PRESENCE_ADULTS: _clean_optional(user_input.get(CONF_PRESENCE_ADULTS)),
                     **_plant_house_values(user_input),
+                    **_gas_house_values(user_input),
                 },
             )
         return self.async_show_form(step_id="house", data_schema=_house_schema({}))
@@ -469,6 +529,7 @@ class RoomThermalOptionsFlow(config_entries.OptionsFlow):
                     CONF_PRESENCE_PERSONS: _clean_optional(user_input.get(CONF_PRESENCE_PERSONS)),
                     CONF_PRESENCE_ADULTS: _clean_optional(user_input.get(CONF_PRESENCE_ADULTS)),
                     **_plant_house_values(user_input),
+                    **_gas_house_values(user_input),
                 }
                 return self.async_create_entry(
                     data={**self.config_entry.options, **values}

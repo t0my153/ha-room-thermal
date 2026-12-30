@@ -31,6 +31,7 @@ from .child_lock import ChildLockGuard, _as_entity_list
 from .control import parse_hhmm
 from .coordinator import RoomThermalCoordinator, get_house_config
 from .plant_coordinator import HousePlantCoordinator, plant_data_key
+from .savings_coordinator import HouseSavingsCoordinator, savings_data_key
 from .presence_coordinator import HousePresenceCoordinator, presence_data_key
 
 PLATFORMS = ["sensor", "climate", "number", "switch", "binary_sensor"]
@@ -235,6 +236,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await plant_coordinator.async_config_entry_first_refresh()
         hass.data[DOMAIN][plant_data_key(entry.entry_id)] = plant_coordinator
         entry.async_on_unload(plant_coordinator.async_setup_listeners())
+        savings_coordinator = HouseSavingsCoordinator(hass, entry)
+        await savings_coordinator.async_config_entry_first_refresh()
+        hass.data[DOMAIN][savings_data_key(entry.entry_id)] = savings_coordinator
         entry.async_on_unload(entry.add_update_listener(_async_update_listener))
         await hass.config_entries.async_forward_entry_setups(
             entry, ["sensor", "binary_sensor", "switch"]
@@ -304,6 +308,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         hass.data.get(DOMAIN, {}).pop(presence_data_key(entry.entry_id), None)
         hass.data.get(DOMAIN, {}).pop(plant_data_key(entry.entry_id), None)
+        hass.data.get(DOMAIN, {}).pop(savings_data_key(entry.entry_id), None)
     return True
 
 

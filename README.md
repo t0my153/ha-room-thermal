@@ -320,6 +320,66 @@ Bei aktivem Schalter:
   `binary_sensor.raum_thermik_abwesenheit` liefert `next_events` und den
   aktiven Fallback.
 
+## Gas-Tracker (v1.2.0)
+
+v1.2.0 ergänzt einen **read-only Gas-Tracker**: ausschließlich Gas, **kein
+Pumpenstrom**, keine Schreibzugriffe auf Heizung, Kessel, Ventile oder
+Heizungshelfer, keine Automationen und kein Switch. Der neue Sensor
+`sensor.raum_thermik_gas_tracker` (Haus-Eintrag) hat als State den heutigen
+Gasverbrauch in m³ (oder `unknown`, wenn keine Daten vorliegen).
+
+**Datenquellen (Haus-Optionen):**
+
+- `gas_heating_entity` (Default `sensor.e3_vitodens_200_04202_heizung_gasverbrauch_heute`)
+- `gas_ww_entity` (Default `sensor.e3_vitodens_200_04202_ww_gasverbrauch_heute`)
+- Außentemperatur aus `outdoor_sensor`
+- InfluxDB (`influx_url`, `influx_db`, `influx_user`, `influx_password`), read-only per InfluxQL
+
+**Tageswerte und Formeln:**
+
+- Tageswert je Zähler = Maximum des „heute“-Zählers je lokalem Tag
+  (Europe/Berlin); Heizung + Warmwasser werden summiert. Heute ist immer
+  unvollständig (`partial_today`).
+- Ein Tag ist **vollständig**, wenn beide Zähler Daten haben, mindestens 10
+  Stichproben je Zähler vorliegen, der erste Wert vor 02:00 und der letzte nach
+  22:00 lokal liegt und der Tag in der Vergangenheit liegt.
+- Wetter: Tagesmittel der Außentemperatur (gewichtet nach Stichproben),
+  Gradtage Basis 15 °C: `HDD15 = max(0, 15 − T_mean)`. Die normierte Kennzahl
+  `weather_normalized_m3_per_degree_day` = Summe m³ / Summe HDD15 der letzten
+  7 vollständigen Tage (Fallback: alle vollständigen Tage) und nur mit
+  Wetterdaten.
+- Baseline: Standardzeitraum **23.11.2026 bis 17.12.2026 (exklusiv)** aus
+  vollständigen Influx-Tagen. Fehlt die Influx-Baseline, wird sichtbar der
+  Dokumentwert verwendet: `244.3 m³ / 25 Tage = 9.77 m³/Tag`
+  (`baseline_source=fallback_document`, `baseline_fallback=true`). Der
+  Dokumentwert nennt 25 Tage; der halboffene Zeitraum umfasst 24 Kalendertage –
+  der Fallback übernimmt den dokumentierten Wert unverändert.
+- Datenbasis-Gate nach v1.0: Es zählen nur volle Tage **nach** dem
+  Aktivierungstag 29.12.2026 (also ab 30.12.2026), die vollständig und
+  vergleichbar (inkl. Wetter) sind. Erst ab **28** solchen Tagen ist
+  `data_basis_ok=true`; vorher bleibt der Sensor bei `false` und die Meldung
+  sagt klar, dass keine Aussage zu Einsparungen möglich ist. Es werden keine
+  Sparclaims berechnet oder behauptet.
+- Kosten nur mit Preis > 0: `gas_kwh_per_m3` (Default 10.0) ergibt kWh aus m³;
+  `gas_price_eur_per_kwh` (Default 0.0) ist aus => `cost_configured=false` und
+  `cost_eur=null`. m³, kWh und € werden getrennt ausgewiesen.
+
+**Attribute:** `today_m3`, `yesterday_m3`, `last_7_days_m3`, `avg_7d_m3`,
+`baseline_avg_m3`, `baseline_source`, `baseline_period`, `degree_days_today`,
+`baseline_degree_days_avg`, `weather_normalized_m3_per_degree_day`,
+`data_days_post_v1`, `data_days_required`, `data_basis_ok`, `missing_days`,
+`uncertainty` (Level + Gründe), `today_kwh`, `cost_eur`, `cost_configured`,
+`gas_price_eur_per_kwh`, `gas_kwh_per_m3`, `kwh_factor`, `last_update`,
+`message`.
+
+**Unsicherheit und Lücken:** Fehlende oder unvollständige Tage seit dem Gate
+stehen in `missing_days`; `uncertainty` nennt Level (`low`/`medium`/`high`) und
+Gründe (z. B. `baseline_fallback_document`, `data_basis_incomplete`,
+`missing_days`, `today_partial`, `weather_today_missing`,
+`influx_not_configured`, `influx_error_heating`). Teilwerte bleiben sichtbar,
+der Sensor stürzt bei Influx-Fehlern nicht ab. Der Coordinator aktualisiert
+alle 15 Minuten.
+
 ## Grenzen
 
 - Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder
@@ -350,6 +410,7 @@ tests/test_shadow_presence.py     Offline-Tests für Schatten-Präsenz
 tests/test_calendar_adapter.py    Offline-Tests für den Kalenderadapter
 tests/test_hessen_holidays.py     Offline-Tests für die Ferienliste
 tests/test_child_lock.py          Offline-Tests für die Kindersicherung
+tests/test_savings.py             Offline-Tests für den Gas-Tracker
 lovelace/room_thermal_view.yaml   Beispiel-Dashboard
 ```
 

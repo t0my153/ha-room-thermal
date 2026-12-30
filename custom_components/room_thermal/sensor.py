@@ -20,6 +20,7 @@ from .const import CONF_KIND, CONF_KIND_HOUSE, DOMAIN, NAME
 from .coordinator import RoomThermalCoordinator
 from .plant_coordinator import HousePlantCoordinator, plant_data_key
 from .plant_model import STATE_DEVIATION, STATE_OK
+from .savings_coordinator import HouseSavingsCoordinator, savings_data_key
 
 SENSORS: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
@@ -137,9 +138,14 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     if entry.data.get(CONF_KIND) == CONF_KIND_HOUSE:
+        entities = []
         plant = hass.data.get(DOMAIN, {}).get(plant_data_key(entry.entry_id))
         if isinstance(plant, HousePlantCoordinator):
-            async_add_entities([PlantModelSensor(plant, entry)])
+            entities.append(PlantModelSensor(plant, entry))
+        savings = hass.data.get(DOMAIN, {}).get(savings_data_key(entry.entry_id))
+        if isinstance(savings, HouseSavingsCoordinator):
+            entities.append(GasTrackerSensor(savings, entry))
+        async_add_entities(entities)
         return
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     if coordinator is None:
@@ -180,6 +186,38 @@ class PlantModelSensor(CoordinatorEntity[HousePlantCoordinator], SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         data = dict(self.coordinator.data or {})
         data.pop("state", None)
+        return data
+
+
+class GasTrackerSensor(CoordinatorEntity[HouseSavingsCoordinator], SensorEntity):
+    """Read-only gas tracker (gas only, no pump electricity)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Gas-Tracker"
+    _attr_icon = "mdi:fire"
+    _attr_native_unit_of_measurement = "m³"
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: HouseSavingsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_gas_tracker"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=NAME,
+            manufacturer=NAME,
+            model="Haus-Aggregat",
+            entry_type=DeviceEntryType.SERVICE,
+        )
+
+    @property
+    def native_value(self) -> Any:
+        data = self.coordinator.data or {}
+        return data.get("today_m3")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = dict(self.coordinator.data or {})
+        data.pop("today_m3", None)
         return data
 
 

@@ -28,7 +28,11 @@
           "plant_boiler_idle_target": "Kessel-Vorlaufsollwert ohne Bedarf (Grad C)",
           "plant_ww_threshold": "Warmwasser-Schwelle fuer Kessel-Abschaltung (Grad C)",
           "plant_pump_on_above": "Pumpe ein oberhalb Vorlauf (Grad C)",
-          "plant_pump_off_below": "Pumpe aus unterhalb Vorlauf (Grad C)"
+          "plant_pump_off_below": "Pumpe aus unterhalb Vorlauf (Grad C)",
+          "gas_heating_entity": "Gaszaehler Heizung (heute, m³)",
+          "gas_ww_entity": "Gaszaehler Warmwasser (heute, m³)",
+          "gas_price_eur_per_kwh": "Gaspreis (EUR/kWh; 0 = Kosten aus)",
+          "gas_kwh_per_m3": "Umrechnung kWh je m³ (Standard 10.0)"
         }
       },
       "room": {
@@ -105,7 +109,11 @@
           "plant_boiler_idle_target": "Kessel-Vorlaufsollwert ohne Bedarf (Grad C)",
           "plant_ww_threshold": "Warmwasser-Schwelle fuer Kessel-Abschaltung (Grad C)",
           "plant_pump_on_above": "Pumpe ein oberhalb Vorlauf (Grad C)",
-          "plant_pump_off_below": "Pumpe aus unterhalb Vorlauf (Grad C)"
+          "plant_pump_off_below": "Pumpe aus unterhalb Vorlauf (Grad C)",
+          "gas_heating_entity": "Gaszaehler Heizung (heute, m³)",
+          "gas_ww_entity": "Gaszaehler Warmwasser (heute, m³)",
+          "gas_price_eur_per_kwh": "Gaspreis (EUR/kWh; 0 = Kosten aus)",
+          "gas_kwh_per_m3": "Umrechnung kWh je m³ (Standard 10.0)"
         }
       }
     }

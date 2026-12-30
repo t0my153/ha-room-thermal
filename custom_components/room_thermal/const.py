@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "room_thermal"
 NAME = "Raum-Thermik"
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 
 CONF_KIND = "kind"
 CONF_KIND_HOUSE = "house"
@@ -100,6 +100,16 @@ DEFAULT_PLANT_BOILER_IDLE_TARGET = 15.0
 DEFAULT_PLANT_WW_THRESHOLD = 48.0
 DEFAULT_PLANT_PUMP_ON_ABOVE = 29.9
 DEFAULT_PLANT_PUMP_OFF_BELOW = 29.0
+
+# v1.2.0 read-only gas tracker (gas only, no pump electricity)
+CONF_GAS_HEATING_ENTITY = "gas_heating_entity"
+CONF_GAS_WW_ENTITY = "gas_ww_entity"
+CONF_GAS_PRICE_EUR_PER_KWH = "gas_price_eur_per_kwh"
+CONF_GAS_KWH_PER_M3 = "gas_kwh_per_m3"
+DEFAULT_GAS_HEATING_ENTITY = "sensor.e3_vitodens_200_04202_heizung_gasverbrauch_heute"
+DEFAULT_GAS_WW_ENTITY = "sensor.e3_vitodens_200_04202_ww_gasverbrauch_heute"
+DEFAULT_GAS_PRICE_EUR_PER_KWH = 0.0
+DEFAULT_GAS_KWH_PER_M3 = 10.0
 
 # v0.11.0 active plant control (opt-in, default off)
 LEGACY_PLANT_AUTOMATIONS = (

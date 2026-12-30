@@ -27,7 +27,11 @@
           "plant_boiler_idle_target": "Boiler flow target without demand (C)",
           "plant_ww_threshold": "Domestic hot water threshold for boiler off (C)",
           "plant_pump_on_above": "Pump on above flow (C)",
-          "plant_pump_off_below": "Pump off below flow (C)"
+          "plant_pump_off_below": "Pump off below flow (C)",
+          "gas_heating_entity": "Gas meter heating (today, m³)",
+          "gas_ww_entity": "Gas meter hot water (today, m³)",
+          "gas_price_eur_per_kwh": "Gas price (EUR/kWh; 0 = costs off)",
+          "gas_kwh_per_m3": "Conversion kWh per m³ (default 10.0)"
         }
       },
       "room": {
@@ -104,7 +108,11 @@
           "plant_boiler_idle_target": "Boiler flow target without demand (C)",
           "plant_ww_threshold": "Domestic hot water threshold for boiler off (C)",
           "plant_pump_on_above": "Pump on above flow (C)",
-          "plant_pump_off_below": "Pump off below flow (C)"
+          "plant_pump_off_below": "Pump off below flow (C)",
+          "gas_heating_entity": "Gas meter heating (today, m³)",
+          "gas_ww_entity": "Gas meter hot water (today, m³)",
+          "gas_price_eur_per_kwh": "Gas price (EUR/kWh; 0 = costs off)",
+          "gas_kwh_per_m3": "Conversion kWh per m³ (default 10.0)"
         }
       }
     }
