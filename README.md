@@ -461,6 +461,41 @@ Kartenbeispiel (alle Entities optional, Defaults in Klammern):
   simulator_entity: sensor.raum_thermik_spar_simulator
 ```
 
+## Spar-Missionen (v1.3.2)
+
+`lovelace/room_thermal_card.js` enthält zusätzlich die rein lesende,
+verspielte Übersichtskarte `custom:room-thermal-ideas-card` (keine neue
+Ressource nötig). Sie zeigt oben eine echte **Datenbasis-Missionsleiste** aus
+dem Gas-Tracker (`x/28 Tage`, Fortschrittsbalken). Solange weniger als 28
+Tage vorliegen oder `data_basis_ok` nicht `true` ist, steht dort sichtbar
+„Keine Sparaussage“; eine fehlende Entity wird sauber abgefangen.
+
+Darunter stehen kompakte Missions-Kacheln mit Emoji und Status:
+
+- **Raum-Zeitfenster** (früher/später aufheizen/absenken) – „nächster Schritt / geplant“
+- **Auslauf-Absenkung** – „braucht Abkühlraten“
+- **Just-in-time-Aufheizen** – „braucht Aufwärmraten“
+- **Raumpräsenz/Homeoffice** – „Kalender vorhanden“
+- **Boost-Check** – „manuell“
+- **Fenster-offen-Pause** – „Sensor nötig“
+
+Die Karte ist ausdrücklich als „Ideen/Planung, keine aktive Automatik“
+gekennzeichnet. Sie hat **keine Buttons**, ruft **keine Services** auf, enthält
+keine Heizungsschreibpfade und nutzt shadow DOM, Signaturvergleich, Escaping
+sowie ein responsives Grid.
+
+Kartenbeispiel (alle Angaben optional, Defaults in Klammern):
+
+```yaml
+- type: custom:room-thermal-ideas-card
+  title: Spar-Missionen
+  gas_entity: sensor.raum_thermik_gas_tracker
+```
+
+Die Spar-Karte (`custom:room-thermal-savings-card`) zeigt die Datenbasis
+zusätzlich als Fortschrittsbalken und die Szenarien mit proportionalem
+Balken zu `percent_of_baseline` samt Bandbreite.
+
 ## Grenzen
 
 - Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder

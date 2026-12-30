@@ -913,7 +913,7 @@ class RoomThermalSavingsCard extends HTMLElement {
     );
   }
 
-  _scenarioRow(scenario, index) {
+  _scenarioRow(scenario, index, maxPct) {
     const sc = scenario && typeof scenario === "object" ? scenario : {};
     const label = String(sc.label || sc.key || "Szenario " + (index + 1));
     const point = asNumber(sc.delta_m3_per_day);
@@ -927,6 +927,16 @@ class RoomThermalSavingsCard extends HTMLElement {
     const kwh = asNumber(sc.delta_kwh_per_day);
     const eur = asNumber(sc.delta_eur_per_day);
     const pct = asNumber(sc.percent_of_baseline);
+    let barHtml = "";
+    if (pct !== null) {
+      const share = maxPct > 0 ? Math.max(0, Math.min(100, (pct / maxPct) * 100)) : 0;
+      barHtml =
+        '<div class="sv-scen-bar" title="' +
+          this._esc(savingsNum(pct, 1) + " % vom Mittel") +
+        '">' +
+          '<div class="sv-scen-fill" style="width:' + share.toFixed(1) + '%"></div>' +
+        "</div>";
+    }
 
     const extra = [];
     if (kwh !== null) extra.push(savingsNum(kwh, 2) + " kWh/Tag");
@@ -940,6 +950,7 @@ class RoomThermalSavingsCard extends HTMLElement {
           '<div class="sv-scen-main">' + this._esc(m3) +
             (band ? '<span class="sv-band">' + this._esc(band) + "</span>" : "") +
           "</div>" +
+          barHtml +
           (extra.length
             ? '<div class="sv-scen-extra">' + this._esc(extra.join(" · ")) + "</div>"
             : "") +
@@ -964,6 +975,22 @@ class RoomThermalSavingsCard extends HTMLElement {
     const daysLabel =
       (dataDays === null ? "–" : String(Math.round(dataDays))) +
       "/" + requiredLabel + " Tage";
+    const requiredNum = dataRequired === null ? 28 : Math.max(1, dataRequired);
+    const daysNum = dataDays === null ? 0 : Math.max(0, dataDays);
+    const basisPct = Math.max(0, Math.min(100, (daysNum / requiredNum) * 100));
+    const basisBarHtml =
+      '<div class="sv-progress-wrap">' +
+        '<div class="sv-progress-label">' +
+          "<span>Datenbasis</span>" +
+          "<span>" + this._esc(daysLabel + (dataBasisOk ? " · bereit" : " · keine Sparaussage")) + "</span>" +
+        "</div>" +
+        '<div class="sv-progress" role="progressbar" aria-valuemin="0" aria-valuemax="' +
+          this._esc(requiredLabel) + '" aria-valuenow="' +
+          this._esc(dataDays === null ? "0" : String(Math.round(daysNum))) + '">' +
+          '<div class="sv-progress-fill' + (dataBasisOk ? " ok" : "") +
+            '" style="width:' + basisPct.toFixed(1) + '%"></div>' +
+        "</div>" +
+      "</div>";
     const baselineDays = asNumber(ga.baseline_days);
     const baselineSubParts = [];
     if (ga.baseline_fallback === true) baselineSubParts.push("Dokument-Fallback");
@@ -1113,8 +1140,12 @@ class RoomThermalSavingsCard extends HTMLElement {
           "</div>"
         : "";
 
+      const maxPct = scenarios.reduce((acc, sc) => {
+        const p = asNumber(sc && sc.percent_of_baseline);
+        return p !== null && p > acc ? p : acc;
+      }, 0);
       const scenarioRows = scenarios
-        .map((sc, i) => this._scenarioRow(sc, i))
+        .map((sc, i) => this._scenarioRow(sc, i, maxPct))
         .join("");
       const scenariosHtml = scenarioRows
         ? '<div class="sv-scenarios">' + scenarioRows + "</div>"
@@ -1174,6 +1205,13 @@ class RoomThermalSavingsCard extends HTMLElement {
         ".sv-scen-main { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
         ".sv-band { margin-left: 6px; font-weight: 400; font-size: 0.75rem; color: var(--secondary-text-color); }" +
         ".sv-scen-extra { font-size: 0.75rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
+        ".sv-scen-bar { margin-top: 4px; height: 7px; border-radius: 999px; background: color-mix(in srgb, var(--primary-text-color, #333) 10%, transparent); overflow: hidden; }" +
+        ".sv-scen-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, color-mix(in srgb, var(--success-color, #16804a) 65%, #7bd88f), var(--success-color, #16804a)); transition: width .25s ease; }" +
+        ".sv-progress-wrap { margin-top: 10px; }" +
+        ".sv-progress-label { display: flex; justify-content: space-between; gap: 8px; font-size: 0.72rem; color: var(--secondary-text-color); margin-bottom: 4px; }" +
+        ".sv-progress { height: 9px; border-radius: 999px; background: color-mix(in srgb, var(--warning-color, #b26a00) 18%, transparent); overflow: hidden; }" +
+        ".sv-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--warning-color, #b26a00), #f2b84b); transition: width .25s ease; }" +
+        ".sv-progress-fill.ok { background: linear-gradient(90deg, var(--success-color, #16804a), #7bd88f); }" +
         ".sv-empty { font-size: 0.85rem; color: var(--secondary-text-color); padding: 4px 0; }" +
         ".sv-foot { margin-top: 6px; font-size: 0.72rem; color: var(--secondary-text-color); }" +
         ".sv-disclaimer { margin-top: 12px; padding: 8px 10px; border-radius: 8px; font-size: 0.75rem; background: color-mix(in srgb, var(--warning-color, #b26a00) 12%, transparent); color: var(--primary-text-color); }" +
@@ -1191,6 +1229,7 @@ class RoomThermalSavingsCard extends HTMLElement {
         '<div class="sv-section">' +
           '<div class="sv-section-title">Gas-Tracker</div>' +
           '<div class="sv-grid">' + gasCells + "</div>" +
+          basisBarHtml +
           gasAlerts.join("") +
           gasMessage +
         "</div>" +
@@ -1222,5 +1261,263 @@ if (!window.customCards.some((c) => c.type === "room-thermal-savings-card")) {
     type: "room-thermal-savings-card",
     name: "Raum-Thermik Spar-Karte",
     description: "Gas-Tracker und Spar-Simulator (read-only) auf einen Blick",
+  });
+}
+
+/*
+ * room-thermal-ideas-card – playful, honest "savings missions" overview
+ * (v1.3.2). Pure ideas/planning: shows which saving ideas exist, what they
+ * still need, and the real data basis from the gas tracker (x/28 days).
+ * Never calls services, never writes, no buttons. Shadow DOM, signature
+ * comparison, escaping, responsive grid.
+ */
+const IDEAS_DEFAULTS = {
+  gas_entity: "sensor.raum_thermik_gas_tracker",
+};
+
+const IDEAS_MISSIONS = [
+  {
+    emoji: "⏰",
+    title: "Raum-Zeitfenster",
+    desc: "Früher/später aufheizen oder absenken",
+    status: "nächster Schritt / geplant",
+    tone: "plan",
+    hint: "Zeitfenster je Raum statt starrer Zeiten.",
+  },
+  {
+    emoji: "📉",
+    title: "Auslauf-Absenkung",
+    desc: "Heizung früher aus, Raum läuft nach",
+    status: "braucht Abkühlraten",
+    tone: "learn",
+    hint: "Erst sinnvoll mit gelernten Abkühlraten.",
+  },
+  {
+    emoji: "⏱️",
+    title: "Just-in-time-Aufheizen",
+    desc: "Start so spät wie möglich",
+    status: "braucht Aufwärmraten",
+    tone: "learn",
+    hint: "Braucht belastbare Aufwärmraten je Raum.",
+  },
+  {
+    emoji: "🏠",
+    title: "Raumpräsenz / Homeoffice",
+    desc: "Nur heizen, wenn jemand da ist",
+    status: "Kalender vorhanden",
+    tone: "ready",
+    hint: "Kalender/Präsenz sind bereits angebunden.",
+  },
+  {
+    emoji: "🚀",
+    title: "Boost-Check",
+    desc: "Boost nur, wenn wirklich nötig",
+    status: "manuell",
+    tone: "manual",
+    hint: "Boost bleibt bewusst eine Handentscheidung.",
+  },
+  {
+    emoji: "🪟",
+    title: "Fenster-offen-Pause",
+    desc: "Kurz pausieren bei offenem Fenster",
+    status: "Sensor nötig",
+    tone: "need",
+    hint: "Braucht einen Fensterkontakt-Sensor.",
+  },
+];
+
+class RoomThermalIdeasCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._sig = "";
+  }
+
+  setConfig(config) {
+    const cfg = config || {};
+    this._config = {
+      ...cfg,
+      gas_entity: cfg.gas_entity || IDEAS_DEFAULTS.gas_entity,
+      title: cfg.title || cfg.name || "",
+    };
+    this._sig = "";
+    if (this._hass) this._render();
+  }
+
+  getCardSize() {
+    return 7;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    const sig = this._signature();
+    if (sig === this._sig) return;
+    this._sig = sig;
+    this._render();
+  }
+
+  _state(entityId) {
+    if (!this._hass || !this._hass.states || !entityId) return null;
+    return this._hass.states[entityId] || null;
+  }
+
+  _signature() {
+    const cfg = this._config || IDEAS_DEFAULTS;
+    const gas = this._state(cfg.gas_entity);
+    return JSON.stringify([
+      gas ? gas.state : null,
+      gas ? gas.attributes : null,
+      cfg.gas_entity,
+      cfg.title || "",
+    ]);
+  }
+
+  _tile(mission) {
+    const m = mission && typeof mission === "object" ? mission : {};
+    const tone = String(m.tone || "plan");
+    const emoji = String(m.emoji || "✨");
+    return (
+      '<div class="id-tile tone-' + this._esc(tone) + '">' +
+        '<div class="id-tile-head">' +
+          '<span class="id-emoji" aria-hidden="true">' + this._esc(emoji) + "</span>" +
+          '<span class="id-tile-title">' + this._esc(m.title || "") + "</span>" +
+        "</div>" +
+        '<div class="id-tile-desc">' + this._esc(m.desc || "") + "</div>" +
+        '<div class="id-status">' + this._esc(m.status || "") + "</div>" +
+        (m.hint ? '<div class="id-hint">' + this._esc(m.hint) + "</div>" : "") +
+      "</div>"
+    );
+  }
+
+  _render() {
+    if (!this._config) return;
+    const cfg = this._config;
+    const gas = this._state(cfg.gas_entity);
+    const ga = (gas && gas.attributes) || {};
+    const gasUsable =
+      Boolean(gas) && !["unknown", "unavailable"].includes(String(gas.state));
+    const days = asNumber(ga.data_days_post_v1);
+    const requiredRaw = asNumber(ga.data_days_required);
+    const required = requiredRaw === null ? 28 : Math.max(1, requiredRaw);
+    const requiredLabel = String(Math.round(required));
+    const daysLabel =
+      (days === null ? "–" : String(Math.round(days))) +
+      "/" + requiredLabel + " Tage";
+    const basisOk = gasUsable && ga.data_basis_ok === true;
+    const pct = days === null ? 0 : Math.max(0, Math.min(100, (days / required) * 100));
+    const basisState = basisOk ? "Datenbasis vollständig" : "Keine Sparaussage";
+    const title = cfg.title || "Spar-Missionen";
+
+    const alerts = [];
+    if (!gasUsable) {
+      alerts.push(
+        '<div class="id-alert">' +
+          this._esc("Gas-Tracker nicht verfügbar: " + cfg.gas_entity) +
+        "</div>"
+      );
+    }
+
+    const tiles = IDEAS_MISSIONS.map((m) => this._tile(m)).join("");
+
+    this.shadowRoot.innerHTML =
+      "<style>" +
+        ":host { display: block; }" +
+        "ha-card { padding: 14px 16px 12px; box-sizing: border-box; color: var(--primary-text-color); }" +
+        ".id-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }" +
+        ".id-name { font-size: 1.05rem; font-weight: 700; line-height: 1.25; }" +
+        ".id-badges { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }" +
+        ".id-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 0.72rem; font-weight: 600; background: var(--secondary-background-color, rgba(127,127,127,.14)); color: var(--secondary-text-color); white-space: nowrap; }" +
+        ".id-badge.info { color: var(--primary-color, #3b6fd8); background: color-mix(in srgb, var(--primary-color, #3b6fd8) 14%, transparent); }" +
+        ".id-badge.guard { color: var(--warning-color, #b26a00); background: color-mix(in srgb, var(--warning-color, #b26a00) 14%, transparent); }" +
+        ".id-mission { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--primary-color, #3b6fd8) 10%, transparent), color-mix(in srgb, var(--success-color, #16804a) 8%, transparent)); border: 1px solid var(--divider-color, rgba(127,127,127,.2)); }" +
+        ".id-mission-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }" +
+        ".id-mission-title { font-size: 0.78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--secondary-text-color); }" +
+        ".id-mission-state { font-size: 0.75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warning-color, #b26a00) 16%, transparent); color: var(--warning-color, #b26a00); }" +
+        ".id-mission-state.ok { background: color-mix(in srgb, var(--success-color, #16804a) 16%, transparent); color: var(--success-color, #16804a); }" +
+        ".id-progress { margin-top: 8px; height: 11px; border-radius: 999px; background: color-mix(in srgb, var(--warning-color, #b26a00) 18%, transparent); overflow: hidden; }" +
+        ".id-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--warning-color, #b26a00), #f2b84b); transition: width .25s ease; }" +
+        ".id-progress-fill.ok { background: linear-gradient(90deg, var(--success-color, #16804a), #7bd88f); }" +
+        ".id-progress-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 0.72rem; color: var(--secondary-text-color); }" +
+        ".id-alert { margin-top: 8px; padding: 6px 9px; border-radius: 8px; font-size: 0.8rem; background: color-mix(in srgb, var(--error-color, #c62828) 14%, transparent); color: var(--primary-text-color); }" +
+        ".id-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }" +
+        ".id-tile { display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; border-radius: 12px; background: var(--secondary-background-color, rgba(127,127,127,.10)); border: 1px solid transparent; transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }" +
+        ".id-tile:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.12); border-color: var(--divider-color, rgba(127,127,127,.35)); }" +
+        ".id-tile.tone-plan { border-left: 3px solid var(--primary-color, #3b6fd8); }" +
+        ".id-tile.tone-learn { border-left: 3px solid var(--warning-color, #b26a00); }" +
+        ".id-tile.tone-ready { border-left: 3px solid var(--success-color, #16804a); }" +
+        ".id-tile.tone-manual { border-left: 3px solid #8e5bd8; }" +
+        ".id-tile.tone-need { border-left: 3px solid var(--secondary-text-color); }" +
+        ".id-tile-head { display: flex; align-items: center; gap: 6px; min-width: 0; }" +
+        ".id-emoji { font-size: 1.05rem; line-height: 1; }" +
+        ".id-tile-title { font-size: 0.9rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }" +
+        ".id-tile-desc { font-size: 0.78rem; color: var(--secondary-text-color); }" +
+        ".id-status { align-self: flex-start; margin-top: 2px; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; background: color-mix(in srgb, var(--primary-color, #3b6fd8) 12%, transparent); color: var(--primary-text-color); }" +
+        ".tone-learn .id-status { background: color-mix(in srgb, var(--warning-color, #b26a00) 16%, transparent); color: var(--warning-color, #b26a00); }" +
+        ".tone-ready .id-status { background: color-mix(in srgb, var(--success-color, #16804a) 16%, transparent); color: var(--success-color, #16804a); }" +
+        ".tone-manual .id-status { background: color-mix(in srgb, #8e5bd8 16%, transparent); color: #8e5bd8; }" +
+        ".tone-need .id-status { background: var(--secondary-background-color, rgba(127,127,127,.16)); color: var(--secondary-text-color); }" +
+        ".id-hint { font-size: 0.71rem; color: var(--secondary-text-color); }" +
+        ".id-foot { margin-top: 12px; padding: 8px 10px; border-radius: 8px; font-size: 0.75rem; background: color-mix(in srgb, var(--primary-color, #3b6fd8) 10%, transparent); color: var(--primary-text-color); }" +
+        "@media (max-width: 380px) { .id-grid { grid-template-columns: 1fr; } }" +
+      "</style>" +
+      "<ha-card>" +
+        '<div class="id-top">' +
+          '<div class="id-name">' + this._esc(title) + "</div>" +
+          '<div class="id-badges">' +
+            '<span class="id-badge info">🧭 Ideen/Planung</span>' +
+            '<span class="id-badge guard">keine aktive Automatik</span>' +
+          "</div>" +
+        "</div>" +
+        '<div class="id-mission">' +
+          '<div class="id-mission-head">' +
+            '<span class="id-mission-title">🗺️ Datenbasis-Mission · ' + this._esc(daysLabel) + "</span>" +
+            '<span class="id-mission-state' + (basisOk ? " ok" : "") + '">' +
+              this._esc(basisState) +
+            "</span>" +
+          "</div>" +
+          '<div class="id-progress" role="progressbar" aria-valuemin="0" aria-valuemax="' +
+            this._esc(requiredLabel) + '" aria-valuenow="' +
+            this._esc(days === null ? "0" : String(Math.round(days))) + '">' +
+            '<div class="id-progress-fill' + (basisOk ? " ok" : "") +
+              '" style="width:' + pct.toFixed(1) + '%"></div>' +
+          "</div>" +
+          '<div class="id-progress-meta">' +
+            "<span>" + this._esc(daysLabel) + "</span>" +
+            "<span>" + this._esc(basisOk ? "Sparaussage möglich" : "Keine Sparaussage") + "</span>" +
+          "</div>" +
+          alerts.join("") +
+        "</div>" +
+        '<div class="id-grid">' + tiles + "</div>" +
+        '<div class="id-foot">' +
+          this._esc(
+            "Ideen/Planung, keine aktive Automatik. Rein lesend, keine Service-Aufrufe, " +
+            "keine Heizungsschreibpfade. Status zeigt, was die jeweilige Idee noch braucht."
+          ) +
+        "</div>" +
+      "</ha-card>";
+  }
+
+  _esc(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+}
+
+if (!customElements.get("room-thermal-ideas-card")) {
+  customElements.define("room-thermal-ideas-card", RoomThermalIdeasCard);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "room-thermal-ideas-card")) {
+  window.customCards.push({
+    type: "room-thermal-ideas-card",
+    name: "Raum-Thermik Spar-Missionen",
+    description: "Verspielte, ehrliche Spar-Ideen mit echter Datenbasis (read-only)",
   });
 }
