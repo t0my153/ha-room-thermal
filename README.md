@@ -98,6 +98,33 @@ Karte `valve_position` aus den Attributen der Klima-Entity. Ist beides nicht
 vorhanden, zeigt sie „–“. Ohne `step` beträgt der Schritt 1 °C. Die Boost-
 Restzeit erscheint zusätzlich im Raumblock; die Anzeige oben bleibt bestehen.
 
+## Haus-Karte (v1.1.1)
+
+Dieselbe Datei `lovelace/room_thermal_card.js` enthält zusätzlich die Card
+`custom:room-thermal-house-card` (keine neue Ressource nötig). Sie zeigt den
+aktuellen `haus_modus`, den aus dem Kalender gewünschten Modus inklusive
+Quelle und Fallback, `calendar_ok`, einen blockierten Grund, pausierte
+Automationen sowie Erwachsenen-/Kinder-Abwesenheit aus den `persons`-Attributen
+des Abwesenheits-Sensors. Die nächsten 7 Tage erscheinen als Liste aus
+`next_events` (Tag, Person/Notiz, lokalisierte Start-/Endzeit; aktive Einträge
+hervorgehoben, leer als „keine Einträge“).
+
+Der Schalter für die Kalender-Steuerung ruft ausschließlich
+`switch.turn_on`/`switch.turn_off` auf. Beim Einschalten erscheint eine
+Sicherheitsabfrage mit dem Hinweis, dass Raum-Thermik dann `input_select.haus_modus`
+schreibt und die alte Zeitplan-Automation pausiert; Heizungs-Sollwerte werden
+nicht verändert. Fehlende Entities oder Attribute werden abgefangen.
+
+Kartenbeispiel (alle Entities optional, Defaults in Klammern):
+
+```yaml
+- type: custom:room-thermal-house-card
+  name: Haus
+  absence_entity: binary_sensor.raum_thermik_abwesenheit
+  calendar_switch: switch.raum_thermik_kalender_steuerung
+  house_mode_entity: input_select.haus_modus
+```
+
 ## Kindersicherung (v0.7.1)
 
 Für jede konfigurierte Klima-Entity wird über die Geräte-Registry der
