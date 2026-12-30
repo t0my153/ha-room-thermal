@@ -262,6 +262,37 @@ wie in v0.11.0 (Raum-Steuerung ab v0.6.0, Anlagenregelung ab v0.11.0); v1.0.0
   eingeschaltet; ohne eingeschaltete Schalter verhält sich die Integration wie
   im Shadow-Mode.
 
+## Kalender und Präsenz (v1.1.0, opt-in)
+
+v1.1.0 ergänzt die Kalender-/Präsenzsteuerung. Der neue Schalter
+`switch.raum_thermik_kalender_steuerung` („Kalender Steuerung“) ist
+**standardmäßig aus**. Solange er aus ist, bleibt der bisherige Pfad
+unverändert und `automation.heizung_zeitplan_haus_modus` bleibt aktiv.
+
+Bei aktivem Schalter:
+
+- **Einzeleinträge** im Heizung-Kalender: `Arbeit <Person>`,
+  `Schule <Person>`, `Ferien` und `Urlaub`.
+- **Fallback ohne passende Einträge:** 22:30–05:30 `nacht`; Mo–Mi
+  07:30–15:30 `abwesend`; sonst `zuhause`.
+- **Hausmodus:** `Urlaub > nacht > aktive Arbeitseinträge der Erwachsenen >
+  Fallback`. `house_absent` gilt nur, wenn alle Erwachsenen abwesend sind;
+  Kinder werden separat über ihre Räume geführt.
+- **Ferien:** aktive `Ferien`-Einträge oder die Hessen-Liste unterdrücken nur
+  `Schule`.
+- **Schreiber:** room_thermal wird alleiniger Schreiber von
+  `input_select.haus_modus`; die alte Zeitplan-Automation wird pausiert und
+  beim Ausschalten wiederhergestellt. `input_boolean.heizung_zeitplan_ubersteuern`
+  blockiert automatische Schreibzugriffe weiterhin.
+- **Raumziele:** bei aktivem Schalter gilt die Präzedenz
+  Boost > Override > Urlaub > Raum-Person abwesend > Nacht > Abwesend >
+  Komfortfenster > Eco; die Helfer `Abwesenheitstemperatur` und
+  `Nachttemperatur` werden genutzt. Bei ausgeschaltetem Schalter bleibt der
+  bisherige Pfad unverändert.
+- **Planungshorizont:** eine Woche; der Binary Sensor
+  `binary_sensor.raum_thermik_abwesenheit` liefert `next_events` und den
+  aktiven Fallback.
+
 ## Grenzen
 
 - Ohne aktivierten Switch nur Shadow-Mode; die Integration ersetzt weder

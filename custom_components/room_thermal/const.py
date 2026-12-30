@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "room_thermal"
 NAME = "Raum-Thermik"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 CONF_KIND = "kind"
 CONF_KIND_HOUSE = "house"
