@@ -30,6 +30,7 @@ from .const import (
 from .child_lock import ChildLockGuard, _as_entity_list
 from .control import parse_hhmm
 from .coordinator import RoomThermalCoordinator, get_house_config
+from .frontend import async_register_frontend
 from .plant_coordinator import HousePlantCoordinator, plant_data_key
 from .savings_coordinator import HouseSavingsCoordinator, savings_data_key
 from .presence_coordinator import HousePresenceCoordinator, presence_data_key
@@ -222,6 +223,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up a house or room entry."""
     hass.data.setdefault(DOMAIN, {})
+    await async_register_frontend(hass)
     kind = entry.data.get(CONF_KIND)
     if kind == CONF_KIND_HOUSE:
         presence_coordinator = HousePresenceCoordinator(hass, entry)

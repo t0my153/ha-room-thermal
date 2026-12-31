@@ -74,14 +74,15 @@ Außentemperatur-Bin, Phase und Anzahl der Lernproben.
 
 ## Custom-UI-Karte (v0.8.0)
 
-`lovelace/room_thermal_card.js` ist eine eigenständige Lovelace-Card ohne
+`custom_components/room_thermal/frontend/room_thermal_card.js` ist eine eigenständige Lovelace-Card ohne
 externe Abhängigkeiten. Sie ersetzt die nativen `thermostat`-Karten im
 Dashboard. Anzeige: IST, SOLL, Ventilstellung in %, Boost-Restzeit (wenn
 aktiv) und Buttons für ±1 °C.
 
-Ressource als Typ **JavaScript-Modul** registrieren (Dashboard-Ressourcen).
-Der Ressourcen-URL kann die Datei `/local/room_thermal_card.js` sein – oder der
-Inhalt wird inline gespeichert.
+Die Integration registriert die Karte beim Start selbst als
+**JavaScript-Modul**-Ressource (`/room_thermal/room_thermal_card.js?v=1.3.3`)
+und hängt sie automatisch an das Frontend an. Eine manuelle Kopie nach
+`/local` oder eine Inline-Ressource im Dashboard ist nicht mehr nötig.
 
 Kartenbeispiel:
 
@@ -100,7 +101,7 @@ Restzeit erscheint zusätzlich im Raumblock; die Anzeige oben bleibt bestehen.
 
 ## Haus-Karte (v1.1.1)
 
-Dieselbe Datei `lovelace/room_thermal_card.js` enthält zusätzlich die Card
+Dieselbe Datei `custom_components/room_thermal/frontend/room_thermal_card.js` enthält zusätzlich die Card
 `custom:room-thermal-house-card` (keine neue Ressource nötig). Sie zeigt den
 aktuellen `haus_modus`, den aus dem Kalender gewünschten Modus inklusive
 Quelle und Fallback, `calendar_ok`, einen blockierten Grund, pausierte
@@ -433,7 +434,7 @@ Gas [m³/Tag] = intercept + slope · T_außen_Tagesmittel
 
 ## Spar-Karte (v1.3.1)
 
-`lovelace/room_thermal_card.js` enthält zusätzlich die rein lesende Karte
+`custom_components/room_thermal/frontend/room_thermal_card.js` enthält zusätzlich die rein lesende Karte
 `custom:room-thermal-savings-card` (keine neue Ressource nötig). Sie zeigt:
 
 - **Gas-Tracker:** Zustand heute (m³), gestern, 7 Tage, Tagesmittel, Baseline
@@ -463,7 +464,7 @@ Kartenbeispiel (alle Entities optional, Defaults in Klammern):
 
 ## Spar-Missionen (v1.3.2)
 
-`lovelace/room_thermal_card.js` enthält zusätzlich die rein lesende,
+`custom_components/room_thermal/frontend/room_thermal_card.js` enthält zusätzlich die rein lesende,
 verspielte Übersichtskarte `custom:room-thermal-ideas-card` (keine neue
 Ressource nötig). Sie zeigt oben eine echte **Datenbasis-Missionsleiste** aus
 dem Gas-Tracker (`x/28 Tage`, Fortschrittsbalken). Solange weniger als 28
@@ -517,6 +518,7 @@ Projektstruktur:
 
 ```
 custom_components/room_thermal/   Integration
+  frontend/room_thermal_card.js   Custom-Cards (von der Integration ausgeliefert)
 tests/test_model.py               Offline-Tests des Lernmodells
 tests/test_control.py             Offline-Tests für Zeitplan/Vorheizen
 tests/test_plant_model.py         Offline-Tests für das Anlagenmodell
