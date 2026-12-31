@@ -300,14 +300,14 @@ unverändert und `automation.heizung_zeitplan_haus_modus` bleibt aktiv.
 Bei aktivem Schalter:
 
 - **Einzeleinträge** im Heizung-Kalender: `Arbeit <Person>`,
-  `Schule <Person>`, `Ferien` und `Urlaub`.
+  `Schule <Person>`, `Betreuung <Person>`, `Ferien` und `Urlaub`.
 - **Fallback ohne passende Einträge:** 22:30–05:30 `nacht`; Mo–Mi
   07:30–15:30 `abwesend`; sonst `zuhause`.
 - **Hausmodus:** `Urlaub > nacht > aktive Arbeitseinträge der Erwachsenen >
   Fallback`. `house_absent` gilt nur, wenn alle Erwachsenen abwesend sind;
   Kinder werden separat über ihre Räume geführt.
 - **Ferien:** aktive `Ferien`-Einträge oder die Hessen-Liste unterdrücken nur
-  `Schule`.
+  `Schule`; `Betreuung` bleibt auch in Ferien aktiv.
 - **Schreiber:** room_thermal wird alleiniger Schreiber von
   `input_select.haus_modus`; die alte Zeitplan-Automation wird pausiert und
   beim Ausschalten wiederhergestellt. `input_boolean.heizung_zeitplan_ubersteuern`

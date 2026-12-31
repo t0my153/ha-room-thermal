@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "custom_components", "room_thermal"))
 from presence import (  # noqa: E402
+    ABSENCE_TAG_CARE,
     ABSENCE_TAG_SCHOOL,
     ABSENCE_TAG_WORK,
     AbsenceEvent,
@@ -40,6 +41,7 @@ def test_parse_event_title_variants():
     assert parse_event_title("  arbeit:   Person A  ") == ("Arbeit", "Person A")
     assert parse_event_title("SCHULE Person B") == ("Schule", "Person B")
     assert parse_event_title("Schule: Person B") == ("Schule", "Person B")
+    assert parse_event_title("Betreuung Person C") == ("Betreuung", "Person C")
 
 
 def test_parse_event_title_rejects_unknown_or_empty():
@@ -84,6 +86,13 @@ def test_schule_active_outside_holiday():
     result = evaluate_presence(NOW, events, _no_holiday)
     assert result["Person A"].absent is True
     assert result["Person A"].tags == ("Schule",)
+
+
+def test_betreuung_stays_active_on_holiday():
+    events = [_event("Person A", tag=ABSENCE_TAG_CARE)]
+    result = evaluate_presence(NOW, events, _holiday)
+    assert result["Person A"].absent is True
+    assert result["Person A"].tags == ("Betreuung",)
 
 
 def test_boundary_start_inclusive_end_exclusive():
@@ -171,6 +180,7 @@ if __name__ == "__main__":
     test_arbeit_and_schule_tags()
     test_schule_suppressed_on_holiday_arbeit_stays()
     test_schule_active_outside_holiday()
+    test_betreuung_stays_active_on_holiday()
     test_boundary_start_inclusive_end_exclusive()
     test_inactive_person_still_listed_as_present()
     test_case_insensitive_grouping_keeps_first_spelling_and_sorted_order()

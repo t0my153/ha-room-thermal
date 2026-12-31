@@ -1,7 +1,7 @@
 """Tag-based per-person absence detection.
 
 Pure standard library: no Home Assistant imports so the logic stays testable
-offline. People are separated by name; tags are shared (Arbeit, Schule).
+offline. People are separated by name; tags are shared (Arbeit, Schule, Betreuung).
 """
 from __future__ import annotations
 
@@ -12,14 +12,15 @@ from typing import Any, Callable, Iterable, Mapping
 
 ABSENCE_TAG_WORK = "Arbeit"
 ABSENCE_TAG_SCHOOL = "Schule"
-ABSENCE_TAGS: tuple[str, ...] = (ABSENCE_TAG_WORK, ABSENCE_TAG_SCHOOL)
+ABSENCE_TAG_CARE = "Betreuung"
+ABSENCE_TAGS: tuple[str, ...] = (ABSENCE_TAG_WORK, ABSENCE_TAG_SCHOOL, ABSENCE_TAG_CARE)
 
 HOUSE_MODE_ENTITY = "input_select.haus_modus"
 DEFAULT_HAUS_MODUS = "zuhause"
 _INVALID_HOUSE_MODES = {"", "unknown", "unavailable", "none"}
 
 _TITLE_RE = re.compile(
-    r"^\s*(arbeit|schule)(?:\s*[:\-\u2013\u2014]\s*|\s+)(.+?)\s*$",
+    r"^\s*(arbeit|schule|betreuung)(?:\s*[:\-\u2013\u2014]\s*|\s+)(.+?)\s*$",
     re.IGNORECASE,
 )
 
@@ -52,6 +53,8 @@ def parse_event_title(title: str) -> tuple[str, str] | None:
         return ABSENCE_TAG_WORK, person
     if tag == ABSENCE_TAG_SCHOOL.casefold():
         return ABSENCE_TAG_SCHOOL, person
+    if tag == ABSENCE_TAG_CARE.casefold():
+        return ABSENCE_TAG_CARE, person
     return None
 
 
