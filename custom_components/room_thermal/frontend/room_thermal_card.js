@@ -34,6 +34,12 @@ function fmtTemp(value) {
   return n === null ? "–" : n.toFixed(1).replace(".", ",") + " °C";
 }
 
+function asValvePct(value) {
+  if (value === "on") return 100;
+  if (value === "off") return 0;
+  return asNumber(value);
+}
+
 function fmtPct(value) {
   const n = asNumber(value);
   return n === null ? "–" : Math.round(n) + " %";
@@ -91,7 +97,7 @@ class RoomThermalCard extends HTMLElement {
     const st = this._state();
     const attrs = (st && st.attributes) || {};
     const values = this._valves
-      .map((id) => asNumber((this._hass.states[id] || {}).state))
+      .map((id) => asValvePct((this._hass.states[id] || {}).state))
       .filter((v) => v !== null);
     let pct = values.length ? Math.max(...values) : null;
     if (pct === null) pct = asNumber(attrs.valve_position);
